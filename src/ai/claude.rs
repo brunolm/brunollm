@@ -15,7 +15,9 @@ pub fn call(request: &Request, instructions: &str, prompt: &str) -> Call {
         .arg("--no-session-persistence")
         .args(["--input-format", "stream-json"])
         .args(["--output-format", "stream-json"])
-        .args(["--include-partial-messages", "--verbose"]);
+        .args(["--include-partial-messages", "--verbose"])
+        // The answer is spoken, so the user's own Stop hook need not announce it too.
+        .env("CLAUDE_STOP_NOTIFY_DISABLED", "1");
     if request.full_access {
         use_own_setup(&mut command, request.control);
         command.args(["--append-system-prompt", instructions]);
@@ -117,6 +119,28 @@ fn parse_event(line: &str) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::{Choice, Provider};
+
+    #[test]
+    fn silences_the_stop_hook_with_every_kind_of_access() {
+        for (full_access, control) in [(false, false), (false, true), (true, false), (true, true)] {
+            let request = Request {
+                question: String::new(),
+                conversation: String::new(),
+                computer_audio: String::new(),
+                screen: Vec::new(),
+                control,
+                full_access,
+                provider: Provider::Claude,
+                choice: Choice::default_for(Provider::Claude),
+            };
+            let command = call(&request, "", "").command;
+            let silenced = command.get_envs().any(|(name, value)| {
+                name == "CLAUDE_STOP_NOTIFY_DISABLED" && value.is_some_and(|value| value == "1")
+            });
+            assert!(silenced, "full access: {full_access}, control: {control}");
+        }
+    }
 
     #[test]
     fn reads_streamed_text() {
