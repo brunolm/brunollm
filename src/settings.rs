@@ -1,0 +1,299 @@
+use std::fs;
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::process::data_folder;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    #[default]
+    Claude,
+    ChatGpt,
+    Grok,
+}
+
+impl Provider {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::ChatGpt, Self::Grok];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::ChatGpt => "ChatGPT",
+            Self::Grok => "Grok",
+        }
+    }
+
+    /// What can be picked, starting with the replacement for models that are no longer offered.
+    pub fn models(self) -> &'static [Model] {
+        match self {
+            Self::Claude => &CLAUDE_MODELS,
+            Self::ChatGpt => &CHATGPT_MODELS,
+            Self::Grok => &GROK_MODELS,
+        }
+    }
+}
+
+pub struct Model {
+    /// The name that the provider's command-line tool expects.
+    pub id: &'static str,
+    /// The name with how it compares to the provider's other models.
+    pub label: &'static str,
+    pub efforts: &'static [Effort],
+}
+
+/// Claude Code's aliases always point to the latest version of each model.
+const CLAUDE_MODELS: [Model; 4] = [
+    Model {
+        id: "haiku",
+        label: "Haiku (fastest, least usage)",
+        efforts: &Effort::ALL,
+    },
+    Model {
+        id: "sonnet",
+        label: "Sonnet (fast)",
+        efforts: &Effort::ALL,
+    },
+    Model {
+        id: "opus",
+        label: "Opus (slower, smarter)",
+        efforts: &Effort::ALL,
+    },
+    Model {
+        id: "fable",
+        label: "Fable (slowest, most usage)",
+        efforts: &Effort::ALL,
+    },
+];
+
+/// Codex accepts different models depending on the ChatGPT plan. `codex debug models` lists them.
+const CHATGPT_MODELS: [Model; 3] = [
+    Model {
+        id: "gpt-6-luna",
+        label: "GPT-6 Luna (fastest)",
+        efforts: &Effort::ALL,
+    },
+    Model {
+        id: "gpt-5.6-terra",
+        label: "GPT-5.6 Terra (slower, smarter)",
+        efforts: &Effort::ALL,
+    },
+    Model {
+        id: "gpt-5.6-luna",
+        label: "GPT-5.6 Luna (older)",
+        efforts: &Effort::ALL,
+    },
+];
+
+const GROK_MODELS: [Model; 3] = [
+    Model {
+        id: "grok-4.7",
+        label: "Grok 4.7 (newest)",
+        efforts: &[Effort::Low, Effort::Medium, Effort::High, Effort::XHigh],
+    },
+    Model {
+        id: "grok-4.6",
+        label: "Grok 4.6",
+        efforts: &[Effort::Low, Effort::Medium, Effort::High, Effort::XHigh],
+    },
+    Model {
+        id: "grok-4.5",
+        label: "Grok 4.5 (oldest)",
+        efforts: &[Effort::Low, Effort::Medium, Effort::High],
+    },
+];
+
+/// The offered values of `voice_speed`. Speech is hard to follow beyond them.
+pub const SPEEDS: RangeInclusive<f32> = 0.5..=2.0;
+
+/// How long a model may think before answering.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    XHigh,
+    Max,
+}
+
+impl Effort {
+    pub const ALL: [Self; 5] = [Self::Low, Self::Medium, Self::High, Self::XHigh, Self::Max];
+
+    /// The value that all three command-line tools expect.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::XHigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low (fastest)",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::XHigh => "Extra high",
+            Self::Max => "Max (slowest)",
+        }
+    }
+}
+
+/// The model and effort last picked for a provider.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub model: String,
+    pub effort: Effort,
+}
+
+impl Choice {
+    pub fn default_for(provider: Provider) -> Self {
+        let (model, effort) = match provider {
+            Provider::Claude => ("opus", Effort::Medium),
+            Provider::ChatGpt => ("gpt-6-luna", Effort::Low),
+            Provider::Grok => ("grok-4.7", Effort::Low),
+        };
+        Self {
+            model: model.to_owned(),
+            effort,
+        }
+    }
+
+    /// Replaces a model that is no longer offered, and lowers an effort that the model does not support.
+    pub fn make_valid(&mut self, provider: Provider) -> &'static Model {
+        let models = provider.models();
+        let model = models
+            .iter()
+            .find(|model| model.id == self.model)
+            .unwrap_or(&models[0]);
+        self.model = model.id.to_owned();
+        if !model.efforts.contains(&self.effort) {
+            self.effort = *model.efforts.last().expect("every model has an effort");
+        }
+        model
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// The name of the sample whose voice reads answers aloud.
+    pub voice: String,
+    /// How fast answers are read out, where 1 is normal.
+    pub voice_speed: f32,
+    /// Whether the window stays above all others.
+    pub always_on_top: bool,
+    pub provider: Provider,
+    /// Whether Claude has everything that it has in Claude Code.
+    pub full_access: bool,
+    /// How many of the latest lines of computer audio to send with each question.
+    pub caption_lines: usize,
+    /// How many pictures of the screen to send with each question.
+    pub screen_pictures: usize,
+    claude: Choice,
+    chatgpt: Choice,
+    grok: Choice,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            voice: "Forsen".to_owned(),
+            voice_speed: 1.0,
+            always_on_top: false,
+            provider: Provider::default(),
+            full_access: true,
+            caption_lines: 200,
+            screen_pictures: 12,
+            claude: Choice::default_for(Provider::Claude),
+            chatgpt: Choice::default_for(Provider::ChatGpt),
+            grok: Choice::default_for(Provider::Grok),
+        }
+    }
+}
+
+impl Settings {
+    /// Falls back to the defaults when nothing usable is saved.
+    pub fn load() -> Self {
+        let saved = file().and_then(|file| Ok(fs::read_to_string(file)?));
+        let mut settings: Self = saved
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        for provider in Provider::ALL {
+            settings.choice_for(provider).make_valid(provider);
+        }
+        settings.voice_speed = settings.voice_speed.clamp(*SPEEDS.start(), *SPEEDS.end());
+        settings
+    }
+
+    /// The model and effort for the selected provider.
+    pub fn choice(&mut self) -> &mut Choice {
+        self.choice_for(self.provider)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let file = file()?;
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(file, serde_json::to_vec_pretty(self)?).context("Could not save the settings")
+    }
+
+    fn choice_for(&mut self, provider: Provider) -> &mut Choice {
+        match provider {
+            Provider::Claude => &mut self.claude,
+            Provider::ChatGpt => &mut self.chatgpt,
+            Provider::Grok => &mut self.grok,
+        }
+    }
+}
+
+fn file() -> Result<PathBuf> {
+    Ok(data_folder()?.join("settings.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_offered() {
+        for provider in Provider::ALL {
+            let default = Choice::default_for(provider);
+            let mut valid = default.clone();
+            valid.make_valid(provider);
+            assert_eq!(valid, default);
+        }
+    }
+
+    #[test]
+    fn each_provider_keeps_its_own_choice() {
+        let mut settings = Settings::default();
+        settings.choice().model = "haiku".into();
+        settings.provider = Provider::Grok;
+        assert_eq!(settings.choice().model, "grok-4.7");
+        settings.provider = Provider::Claude;
+        assert_eq!(settings.choice().model, "haiku");
+    }
+
+    #[test]
+    fn a_choice_the_provider_does_not_offer_is_corrected() {
+        let mut choice = Choice {
+            model: "grok-4.5".into(),
+            effort: Effort::Max,
+        };
+        choice.make_valid(Provider::Grok);
+        assert_eq!(choice.effort, Effort::High);
+
+        choice.model = "retired".into();
+        choice.make_valid(Provider::Grok);
+        assert_eq!(choice.model, "grok-4.7");
+    }
+}

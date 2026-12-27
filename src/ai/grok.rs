@@ -1,0 +1,243 @@
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+use super::{Call, Event, Request, to_base64};
+use crate::control::{INPUT, RESUME_TOOL, SERVERS};
+use crate::process::spawn_detached;
+
+/// Makes Grok load the servers set up for Claude Code.
+const CLAUDE_SERVERS: &str = "GROK_CLAUDE_MCPS_ENABLED";
+/// Grok loads the servers, hooks, and skills set up for Claude Code and Cursor. They are of no use here
+/// and add seconds to every answer.
+const SKIPPED_EXTRAS: [&str; 11] = [
+    "GROK_CLAUDE_AGENTS_ENABLED",
+    "GROK_CLAUDE_HOOKS_ENABLED",
+    CLAUDE_SERVERS,
+    "GROK_CLAUDE_RULES_ENABLED",
+    "GROK_CLAUDE_SKILLS_ENABLED",
+    "GROK_CURSOR_AGENTS_ENABLED",
+    "GROK_CURSOR_HOOKS_ENABLED",
+    "GROK_CURSOR_MCPS_ENABLED",
+    "GROK_CURSOR_RULES_ENABLED",
+    "GROK_CURSOR_SKILLS_ENABLED",
+    "GROK_MANAGED_MCPS_ENABLED",
+];
+
+const INITIALIZE: u64 = 1;
+const NEW_SESSION: u64 = 2;
+const PROMPT: u64 = 3;
+
+/// Talks to Grok through the Agent Client Protocol (version 1), the only way to give it pictures of this
+/// size.
+///
+/// `prompt` must include the instructions, because Grok ignores a replaced system prompt on some accounts.
+pub fn call(request: &Request, prompt: &str) -> Call {
+    let choice = &request.choice;
+    let mut command = Command::new("grok");
+    command
+        // An empty `--tools` leaves every tool on. Naming a harmless one removes the others, and the
+        // deny rule blocks whatever is left.
+        .args(["--tools", "todo_write"])
+        .args(["--permission-mode", "dontAsk", "--disable-web-search"])
+        .args(["--no-subagents", "--no-plan", "--no-memory"]);
+    if request.control {
+        allow_control(&mut command);
+    } else {
+        command.args(["--deny", "*"]);
+    }
+    command
+        .args(["agent", "--no-leader", "--model", &choice.model])
+        .args(["--reasoning-effort", choice.effort.flag(), "stdio"])
+        .env("GROK_DISABLE_AUTOUPDATER", "1");
+    for extra in SKIPPED_EXTRAS {
+        let needed = request.control && extra == CLAUDE_SERVERS;
+        command.env(extra, needed.to_string());
+    }
+
+    let abilities = json!({ "fs": { "readTextFile": false, "writeTextFile": false } });
+    let input = [
+        call_method(
+            INITIALIZE,
+            "initialize",
+            json!({ "protocolVersion": 1, "clientCapabilities": abilities }),
+        ),
+        call_method(
+            NEW_SESSION,
+            "session/new",
+            json!({ "cwd": std::env::temp_dir(), "mcpServers": [] }),
+        ),
+    ]
+    .concat();
+    let mut dialog = Dialog {
+        content: content(request, prompt),
+        session: None,
+    };
+    Call {
+        command,
+        input,
+        is_dialog: true,
+        parse_event: Box::new(move |line| dialog.hear(line)),
+    }
+}
+
+/// Grok ignores servers passed to a session, so it uses the ones that Claude Code has under the same names.
+/// It refuses the tools of all other servers, because nothing allows them.
+///
+/// A deny rule beats every allow rule, so everything else has to be denied by name.
+fn allow_control(command: &mut Command) {
+    const DENIED: [&str; 8] = [
+        "Bash",
+        "Read",
+        "Edit",
+        "Write",
+        "Grep",
+        "Glob",
+        "WebFetch",
+        "WebSearch",
+    ];
+    for tool in DENIED {
+        command.args(["--deny", tool]);
+    }
+    command
+        .arg("--deny")
+        .arg(format!("MCPTool({}__{RESUME_TOOL})", INPUT.name));
+    for server in SERVERS {
+        command
+            .arg("--allow")
+            .arg(format!("MCPTool({}__*)", server.name));
+    }
+}
+
+fn content(request: &Request, prompt: &str) -> Value {
+    let mut content: Vec<Value> = request
+        .screen
+        .iter()
+        .map(|shot| {
+            json!({ "type": "image", "mimeType": "image/jpeg", "data": to_base64(&shot.jpeg) })
+        })
+        .collect();
+    content.push(json!({ "type": "text", "text": prompt }));
+    content.into()
+}
+
+fn call_method(id: u64, method: &str, params: Value) -> String {
+    let call = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+    format!("{call}\n")
+}
+
+struct Dialog {
+    content: Value,
+    session: Option<String>,
+}
+
+impl Dialog {
+    fn hear(&mut self, line: &str) -> Option<Event> {
+        let message: Value = serde_json::from_str(line).ok()?;
+        if let Some(method) = message["method"].as_str() {
+            return hear_method(method, &message);
+        }
+        if !message["error"].is_null() {
+            let error = &message["error"];
+            let reason = error["data"].as_str().or(error["message"].as_str());
+            let reason = reason.unwrap_or("an unknown error").to_owned();
+            return Some(Event::Finished(Err(reason)));
+        }
+        match message["id"].as_u64()? {
+            NEW_SESSION => {
+                let session = message["result"]["sessionId"].as_str()?;
+                self.session = Some(session.to_owned());
+                let params = json!({ "sessionId": session, "prompt": self.content.take() });
+                Some(Event::Reply(call_method(PROMPT, "session/prompt", params)))
+            }
+            PROMPT => Some(Event::Finished(Ok(()))),
+            _ => None,
+        }
+    }
+}
+
+/// Grok has no way to keep a question out of its history, which would fill up with pictures of the screen.
+impl Drop for Dialog {
+    fn drop(&mut self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let mut command = Command::new("grok");
+        command
+            .args(["sessions", "delete", session])
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let _ = spawn_detached(&mut command);
+    }
+}
+
+fn hear_method(method: &str, message: &Value) -> Option<Event> {
+    let update = &message["params"]["update"];
+    if method == "session/update" {
+        return match update["sessionUpdate"].as_str()? {
+            "agent_message_chunk" => {
+                let text = update["content"]["text"].as_str()?;
+                Some(Event::Text(text.to_owned()))
+            }
+            // Keeps what is said before and after an attempt to use a tool apart.
+            "tool_call" => Some(Event::Text("\n".into())),
+            _ => None,
+        };
+    }
+    // Grok waits for an answer to anything it asks, such as for permission. Nothing is ever allowed.
+    let id = message.get("id")?;
+    let error = json!({ "code": -32601, "message": "Not available" });
+    let refusal = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+    Some(Event::Reply(format!("{refusal}\n")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dialog() -> Dialog {
+        Dialog {
+            content: json!([{ "type": "text", "text": "Why?" }]),
+            session: None,
+        }
+    }
+
+    #[test]
+    fn asks_once_the_session_has_started() {
+        let mut dialog = dialog();
+        assert_eq!(dialog.hear(r#"{"id":1,"result":{}}"#), None);
+        let Some(Event::Reply(reply)) = dialog.hear(r#"{"id":2,"result":{"sessionId":"abc"}}"#)
+        else {
+            panic!("no question");
+        };
+        assert!(reply.contains("session/prompt") && reply.contains("Why?"));
+        assert_eq!(dialog.session.take(), Some("abc".into()));
+    }
+
+    #[test]
+    fn reads_the_answer_and_its_end() {
+        let mut dialog = dialog();
+        let text = r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Can"}}}}"#;
+        assert_eq!(dialog.hear(text), Some(Event::Text("Can".into())));
+        let thought = r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"The"}}}}"#;
+        assert_eq!(dialog.hear(thought), None);
+        let end = r#"{"id":3,"result":{"stopReason":"end_turn"}}"#;
+        assert_eq!(dialog.hear(end), Some(Event::Finished(Ok(()))));
+        let error = r#"{"id":2,"error":{"code":-32000,"message":"Not signed in"}}"#;
+        assert_eq!(
+            dialog.hear(error),
+            Some(Event::Finished(Err("Not signed in".into())))
+        );
+    }
+
+    #[test]
+    fn refuses_whatever_grok_asks_for() {
+        let request = r#"{"id":"7","method":"session/request_permission","params":{}}"#;
+        let Some(Event::Reply(reply)) = dialog().hear(request) else {
+            panic!("no refusal");
+        };
+        assert!(reply.contains("error") && reply.contains(r#""id":"7""#));
+    }
+}

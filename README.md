@@ -1,0 +1,153 @@
+# BrunoLLM
+
+A personal voice assistant for Windows. Say "wake up" and just talk: Claude, ChatGPT, or Grok answers out loud
+and on screen until you say "sleep". It can also see your screens and follow a video you are watching, so that
+you can ask about them, and use your computer when you allow it.
+
+## Setup
+
+Needs Windows 11, [Rust](https://rustup.rs), [PowerShell 7](https://aka.ms/powershell),
+[uv](https://docs.astral.sh/uv/), an NVIDIA GPU with about 7 GB of free memory, and at least one of these,
+signed in and on `PATH`: [Claude Code](https://code.claude.com) (`claude`), Codex (`codex`, for ChatGPT), or
+the Grok CLI (`grok`).
+
+```powershell
+.\scripts\get-models.ps1   # once, downloads about 0.9 GB
+.\scripts\get-voice.ps1    # once, downloads about 7 GB
+cargo run --release
+```
+
+The voice takes up to half a minute to load each time the app starts.
+
+**Before you say "wake up":** with Claude, "Full access" is on by default. Read [Full access](#full-access)
+first, and turn it off if you only want answers.
+
+## Voice commands
+
+| Say | Result |
+| --- | --- |
+| "Wake up" | Starts listening. Everything you say from then on gets an answer |
+| "Sleep" | Stops listening. Everything except "wake up", "focus", and "unfocus" is ignored |
+| "Stop" | Stops answering and talking right away |
+| "Reset" | Forgets the conversation and starts a new one |
+| "Focus" / "Unfocus" | Turns every other app down to 20% of its volume, and back to what it was. Works while asleep too |
+| "Start transcribing" / "Stop transcribing" | Turns transcription of computer audio on or off |
+| "Start watching" / "Stop watching" | Turns seeing your screens on or off |
+| "Reset transcribing" | Clears the transcript of computer audio, and keeps the conversation |
+
+Say a command on its own: "How much sleep do I need?" is a question. The controls at the top do the same.
+
+The app starts asleep, because everything said near the microphone while it is awake is sent to the chosen AI.
+While asleep the microphone stays open to hear those commands, but nothing leaves the computer and nothing is
+kept.
+
+If you pause and then go on before the answer starts, both parts become one question. You can also talk over
+an answer to ask something else. Headphones make this, and watching videos, more reliable.
+
+## Focus
+
+"Focus" makes it easier to talk over a video. Apps that start playing in the meantime are turned down too, and
+the transcript of computer audio keeps working. "Unfocus" leaves an app alone if you changed its volume in the
+Windows volume mixer since. Closing BrunoLLM also turns everything back up; after a crash, that happens the
+next time it opens. An app that was closed while turned down is turned back up when both are open again.
+
+## Asking about a video
+
+Turn on the switch in the "Computer audio" panel. Whatever the computer plays is transcribed there, usually a
+few seconds behind, and sent along with your questions: "What did they just say about the price?" Turning it
+off stops both. Clear empties the transcript. It is never saved to disk, but answers about it are part of the
+conversation. The eye button hides the panel.
+
+"Include last" sets how many of the latest lines (0 to 500) are sent with each question, and a dot marks those
+lines. More than 40,000 characters, about 45 minutes of talking, are never sent.
+
+It covers sound from every program except BrunoLLM itself, in English.
+
+## Asking about your screen
+
+Turn on the "Screen" switch, then ask things like "What does this error mean?" or "What just happened in the
+video?" The app looks at every monitor twice a second and keeps a picture whenever something changed, for 60
+seconds. Older ones are dropped. They are kept in memory, not on disk, and are gone when you turn it off.
+
+Each question is sent with how every monitor looks now, plus the latest earlier pictures, all with their
+times. The slider sets how many, up to all that are kept (180 at most), and the text below it says how far
+back they go. More pictures show better what happened, but use more of your plan and take longer.
+
+Everything visible is sent, including messages and passwords, so turn it off when that matters. It is always
+off when the app starts.
+
+## Full access
+
+With "Full access" on, Claude has everything it has in Claude Code: web search and pages, your `CLAUDE.md`,
+MCP servers, skills, files, and commands, under the permissions in your Claude Code settings. Nobody can
+answer a permission prompt, so whatever would need one is refused. The mouse and keyboard stay off unless
+"Control computer" is on.
+
+It is on by default and only applies to Claude. It is told to ask before sending, buying, or deleting
+anything, but remember that it hears everything near the microphone while awake. Turning it off limits Claude
+to answering, which is safer and faster.
+
+## Controlling the computer
+
+Turn on "Control computer" and ask for something: "Open Notepad and type hello." The AI looks at the screen,
+then uses the mouse and keyboard. Turn it on only when you need it: while it is on, anything the microphone
+hears could be taken as a request. It is always off when the app starts.
+
+To stop it, touch the mouse or press a key while it is working, say "stop", press Stop, or turn the switch
+off. After a touch, it works again from your next request.
+
+It is told to ask before sending, buying, deleting, and the like, and never to type passwords, but nothing
+enforces that. Without full access it cannot open files or run commands directly, though it can use any
+program you can.
+
+This needs [input-mcp](https://github.com/brunolm/input-mcp) on port 47805 and
+[screenshot-mcp](https://github.com/brunolm/screenshot-mcp) on port 47806. For Grok, they must also be set up
+in Claude Code as `input` and `screenshot`. Programs that run as administrator ignore the input.
+
+## Choosing an AI
+
+Pick the AI, model, and effort at the top. Each AI remembers its own model and effort, and they share one
+conversation. Answers show which one gave them. Lower effort answers sooner. Grok takes longest to start.
+
+ChatGPT lists the models a ChatGPT plan allows in Codex; others are refused, depending on the plan.
+
+## Privacy
+
+Speech recognition and the voice run on this computer. Questions and the last 40,000 characters of the
+conversation are sent to the chosen AI, along with the transcript and pictures of your screens while those are
+on. ChatGPT, Grok, and Claude without full access have no tools unless "Control computer" is on, and do not
+see your `CLAUDE.md`, MCP servers, skills, hooks, or files.
+
+The conversation is kept in `%LOCALAPPDATA%\BrunoLLM\conversation.json` until you reset it. ChatGPT and Grok
+need a copy of the pictures or the question on disk while they answer; it is deleted right after.
+
+## Window
+
+The Pin button keeps the window above all others. The window reopens where it was, on the same monitor, at the
+same size, and maximized if it was.
+
+## Voices
+
+Answers are read aloud by Qwen3-TTS. To add a voice, put about 10 seconds of clear speech in `voices\Alex.wav`
+and exactly what is said in it in `voices\Alex.txt`, then restart. Folders inside `voices` are categories in
+the Voice menu, and each voice adds about a second to loading. Only clone voices you have permission to use.
+
+"Voice speed" sets how fast they talk, from half to double, without changing the pitch. Well above normal
+speed, sentences start a little later, because speech is made only slightly faster than it is spoken.
+
+## Testing without a microphone
+
+```powershell
+cargo test
+cargo run --release -- --replay wake-up.wav question.wav   # 16 kHz WAV files
+```
+
+## Credits
+
+The Inter and Poppins fonts are licensed under the SIL Open Font License; the license texts are in
+`assets/fonts`. The voice Maya is speaker p300 of the [VCTK
+corpus](https://datashare.ed.ac.uk/handle/10283/3443) by CSTR, University of Edinburgh, as cleaned up and
+published by [Kyutai](https://huggingface.co/kyutai/tts-voices), licensed under [CC BY
+4.0](https://creativecommons.org/licenses/by/4.0/), and shortened. The other recordings in `voices` belong to
+their respective owners, who are not affiliated with this project and have not endorsed it. Those in
+`voices\TEIS` are characters from *The Eminence in Shadow*, and are not covered by any license given here.
