@@ -88,10 +88,11 @@ mod tests {
         let ctx = Context::default();
         crate::theme::apply(&ctx);
         let has_button = |provider: Provider| {
-            let output = ctx.run_ui(RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
                 let saves_pictures = provider.saves_pictures();
                 show(ui, &mut Recording::default(), &mut 0, saves_pictures);
             });
+            output.textures_delta.clear();
             output.shapes.iter().any(
                 |clipped| matches!(&clipped.shape, Shape::Text(text) if text.galley.text() == "Folder"),
             )

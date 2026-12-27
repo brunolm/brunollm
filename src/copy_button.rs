@@ -34,11 +34,12 @@ mod tests {
                 events,
                 ..RawInput::default()
             };
-            let output = ctx.run_ui(input, |ui| {
+            let mut output = ctx.run_ui(input, |ui| {
                 position = copy_button(ui, Id::unique("answer"), "It costs $700.")
                     .rect
                     .center();
             });
+            output.textures_delta.clear();
             (position, output.platform_output.commands)
         };
         let press = |pos, pressed| Event::PointerButton {
