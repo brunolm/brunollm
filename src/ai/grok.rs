@@ -1,7 +1,9 @@
 use std::process::{Command, Stdio};
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{Value, json};
 
+use super::additions::Format;
 use super::{Call, Event, Request, aims_with_pictures, to_base64};
 use crate::control::{INPUT, RESUME_TOOL, SERVERS};
 use crate::process::spawn_detached;
@@ -30,6 +32,7 @@ const SKIPPED_EXTRAS: [&str; 11] = [
 const INITIALIZE: u64 = 1;
 const NEW_SESSION: u64 = 2;
 const PROMPT: u64 = 3;
+const INTERJECT: u64 = 4;
 
 /// Talks to Grok through the Agent Client Protocol (version 1), the only way to give it pictures of this
 /// size.
@@ -64,14 +67,18 @@ pub fn call(request: &Request, prompt: &str) -> Call {
         ),
     ]
     .concat();
+    let session = Arc::new(OnceLock::new());
     let mut dialog = Dialog {
         content: content(request, prompt),
-        session: None,
+        session: Arc::clone(&session),
+        has_answered: false,
+        has_waiting: false,
     };
     Call {
         command,
         input,
         is_dialog: true,
+        additions: request.has_tools().then(|| interject(session)),
         parse_event: Box::new(move |line| dialog.hear(line)),
     }
 }
@@ -168,6 +175,18 @@ fn place(shot: &Shot) -> String {
     )
 }
 
+/// An ordinary prompt would wait until the answer is finished.
+fn interject(session: Arc<OnceLock<String>>) -> Format {
+    let encode = move |text: &str| {
+        let params = json!({ "sessionId": session.get()?, "text": text });
+        Some(call_method(INTERJECT, "_x.ai/interject", params))
+    };
+    Format {
+        encode: Box::new(encode),
+        confirms: false,
+    }
+}
+
 fn call_method(id: u64, method: &str, params: Value) -> String {
     let call = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
     format!("{call}\n")
@@ -175,12 +194,25 @@ fn call_method(id: u64, method: &str, params: Value) -> String {
 
 struct Dialog {
     content: Value,
-    session: Option<String>,
+    session: Arc<OnceLock<String>>,
+    /// Whether the question itself has been answered.
+    has_answered: bool,
+    /// Whether something was added too late for the current answer, so that Grok answers it next.
+    has_waiting: bool,
 }
 
 impl Dialog {
     fn hear(&mut self, line: &str) -> Option<Event> {
         let message: Value = serde_json::from_str(line).ok()?;
+        let update = &message["params"]["update"]["sessionUpdate"];
+        if message["method"] == "_x.ai/queue/changed" {
+            let waiting = message["params"]["entries"].as_array()?;
+            self.has_waiting = !waiting.is_empty();
+            return None;
+        }
+        if self.has_answered && update == "turn_completed" {
+            return Some(self.finish());
+        }
         if let Some(method) = message["method"].as_str() {
             return hear_method(method, &message);
         }
@@ -193,20 +225,30 @@ impl Dialog {
         match message["id"].as_u64()? {
             NEW_SESSION => {
                 let session = message["result"]["sessionId"].as_str()?;
-                self.session = Some(session.to_owned());
+                let _ = self.session.set(session.to_owned());
                 let params = json!({ "sessionId": session, "prompt": self.content.take() });
                 Some(Event::Reply(call_method(PROMPT, "session/prompt", params)))
             }
-            PROMPT => Some(Event::Finished(Ok(()))),
+            PROMPT => {
+                self.has_answered = true;
+                Some(self.finish())
+            }
             _ => None,
         }
+    }
+
+    fn finish(&self) -> Event {
+        if self.has_waiting {
+            return Event::Text("\n".into());
+        }
+        Event::Finished(Ok(()))
     }
 }
 
 /// Grok has no way to keep a question out of its history, which would fill up with pictures of the screen.
 impl Drop for Dialog {
     fn drop(&mut self) {
-        let Some(session) = &self.session else {
+        let Some(session) = self.session.get() else {
             return;
         };
         let mut command = Command::new("grok");
@@ -228,8 +270,8 @@ fn hear_method(method: &str, message: &Value) -> Option<Event> {
                 let text = update["content"]["text"].as_str()?;
                 Some(Event::Text(text.to_owned()))
             }
-            // Keeps what is said before and after an attempt to use a tool apart.
-            "tool_call" => Some(Event::Text("\n".into())),
+            // Keeps what is said before and after using a tool or thinking apart.
+            "tool_call" | "agent_thought_chunk" => Some(Event::Text("\n".into())),
             // Comes when a tool starts and, with a status, when it ends.
             "tool_call_update" if update["status"].is_null() => {
                 describe_call(update).map(Event::Step)
@@ -307,7 +349,9 @@ mod tests {
     fn dialog() -> Dialog {
         Dialog {
             content: json!([{ "type": "text", "text": "Why?" }]),
-            session: None,
+            session: Arc::default(),
+            has_answered: false,
+            has_waiting: false,
         }
     }
 
@@ -359,7 +403,8 @@ mod tests {
             panic!("no question");
         };
         assert!(reply.contains("session/prompt") && reply.contains("Why?"));
-        assert_eq!(dialog.session.take(), Some("abc".into()));
+        let session = Arc::get_mut(&mut dialog.session).unwrap().take();
+        assert_eq!(session, Some("abc".into()));
     }
 
     #[test]
@@ -368,7 +413,7 @@ mod tests {
         let text = r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Can"}}}}"#;
         assert_eq!(dialog.hear(text), Some(Event::Text("Can".into())));
         let thought = r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"The"}}}}"#;
-        assert_eq!(dialog.hear(thought), None);
+        assert_eq!(dialog.hear(thought), Some(Event::Text("\n".into())));
         let end = r#"{"id":3,"result":{"stopReason":"end_turn"}}"#;
         assert_eq!(dialog.hear(end), Some(Event::Finished(Ok(()))));
         let error = r#"{"id":2,"error":{"code":-32000,"message":"Not signed in"}}"#;
@@ -421,6 +466,23 @@ mod tests {
         ] {
             assert_eq!(describe_call(&update).as_deref(), step, "{update}");
         }
+    }
+
+    #[test]
+    fn finishes_once_nothing_is_waiting_for_an_answer() {
+        let queue = |entries: Value| {
+            json!({ "method": "_x.ai/queue/changed", "params": { "entries": entries } }).to_string()
+        };
+        let update = json!({ "sessionUpdate": "turn_completed" });
+        let completed =
+            json!({ "method": "_x.ai/session_notification", "params": { "update": update } })
+                .to_string();
+        let mut dialog = dialog();
+        assert_eq!(dialog.hear(&queue(json!([{ "text": "Also this" }]))), None);
+        let gap = Some(Event::Text("\n".into()));
+        assert_eq!(dialog.hear(r#"{"id":3,"result":{}}"#), gap);
+        assert_eq!(dialog.hear(&queue(json!([]))), None);
+        assert_eq!(dialog.hear(&completed), Some(Event::Finished(Ok(()))));
     }
 
     #[test]

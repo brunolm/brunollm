@@ -13,6 +13,7 @@ const GROUPS: [Group; 4] = [
         commands: &[
             ("Wake up", "start listening"),
             ("Sleep", "stop listening"),
+            ("Mute / unmute", "your mic"),
             ("Stop", "stop answering"),
             ("Reset", "start a new one"),
         ],

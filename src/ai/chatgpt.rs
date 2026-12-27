@@ -64,6 +64,7 @@ pub fn call(request: &Request, prompt: &str) -> Result<Call> {
         command,
         input: prompt.to_owned(),
         is_dialog: false,
+        additions: None,
         parse_event: Box::new(move |line| {
             // Keeps the files until Codex has ended.
             let _ = &pictures;

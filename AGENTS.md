@@ -20,7 +20,7 @@ computer audio → computer ─────┘                                  
 1. `listener` cuts microphone audio into utterances and has Whisper transcribe each one.
 2. `computer` records what the computer plays into a `Timeline`, and transcribes it while enabled.
 3. `Assistant::hear` drops what the microphone picked up from the voice or the computer.
-4. `Session::hear` turns the rest into an `Action`, given whether the app is awake.
+4. `Session::hear` turns the rest into an `Action`, given whether the app is awake and the user is muted.
 5. For a question, `ai::ask` streams the answer. Each finished sentence is spoken while the rest is
    still arriving.
 
@@ -35,14 +35,14 @@ computer audio → computer ─────┘                                  
 | `focus.rs`, `app_volumes.rs` | Turning other apps down and back up |
 | `speech.rs`, `whisper.rs` | Voice detection, and a private local whisper.cpp server |
 | `transcript.rs`, `background.rs` | Dropping sounds that are not words, and recognizing the voice or a video |
-| `command.rs`, `session.rs` | Spoken commands, and awake or asleep |
+| `command.rs`, `session.rs` | Spoken commands, and awake, asleep, or muted |
 | `ai.rs`, `ai\`, `cancellation.rs` | Prompts, running each provider's CLI, and stopping it |
 | `control.rs` | The servers that let the AI use the mouse, keyboard, and screenshots |
 | `settings.rs` | Saved settings, providers, models, and effort levels |
 | `conversation.rs`, `conversation_view.rs` | Questions and answers, saved to disk, and how they are shown |
 | `step.rs` | Turns the tools an AI uses into short progress messages |
 | `sentences.rs`, `voice.rs`, `voices.rs`, `playback.rs`, `sentence_buffer.rs`, `tempo.rs`, `phrases.rs` | Speaking |
-| `app.rs`, `help.rs`, `theme.rs`, `toggle.rs`, `icon_button.rs`, `copy_button.rs`, `space_between.rs` | Window |
+| `app.rs`, `help.rs`, `theme.rs`, `toggle.rs`, `icon_button.rs`, `button_icon.rs`, `copy_button.rs`, `space_between.rs` | Window |
 | `process.rs` | Child processes that end with the app, and file locations |
 
 `scripts\voice_server.py` describes the protocol it shares with `voice.rs`; change both together.
@@ -61,6 +61,10 @@ computer audio → computer ─────┘                                  
   every provider without tools unless `Request::control` or `Request::full_access` is set.
 - **`-p` does not limit Claude:** the other arguments in `claude.rs` do. Full access leaves them out, but still
   has to block the input server while control is off. The same goes for Grok, which gets `--always-approve` then.
+- **Adding to a running question:** `Additions` writes to the tool's input while it works. What comes just after the
+  answer is answered next, so `ask` keeps listening. Claude confirms what it has read, and Grok lists what is waiting.
+  With its input open, Claude also reports a result before its background subagents are done, so `claude.rs` waits for
+  them.
 - **Control never includes `input_resume`:** the user stops the AI by touching the mouse,
   and with that tool it could go on anyway. Only `control::rearm` calls it, for a new request.
 - **Speech is made barely faster than real time**, about 1.35 times on an RTX 3080 Ti laptop. `sentence_buffer.rs`

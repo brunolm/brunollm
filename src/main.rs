@@ -6,6 +6,7 @@ mod app_volumes;
 mod assistant;
 mod audio;
 mod background;
+mod button_icon;
 mod cancellation;
 mod caption_panel;
 mod closeups;

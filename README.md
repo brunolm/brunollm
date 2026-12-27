@@ -31,6 +31,7 @@ first, and turn it off if you only want answers.
 | --- | --- |
 | "Wake up" | Starts listening. Everything you say from then on gets an answer |
 | "Sleep" | Stops listening. Everything except "wake up", "focus", and "unfocus" is ignored |
+| "Mute" / "Unmute" | Ignores everything you say until you unmute. An answer in progress goes on |
 | "Stop" | Stops answering and talking right away |
 | "Reset" | Forgets the conversation and starts a new one |
 | "Focus" / "Unfocus" | Turns every other app down to 20% of its volume, and back to what it was. Works while asleep too |
@@ -41,11 +42,15 @@ first, and turn it off if you only want answers.
 Say a command on its own: "How much sleep do I need?" is a question. The controls at the top do the same.
 
 The app starts asleep, because everything said near the microphone while it is awake is sent to the chosen AI.
-While asleep the microphone stays open to hear those commands, but nothing leaves the computer and nothing is
+While asleep or muted the microphone stays open to hear those commands, but nothing leaves the computer and nothing is
 kept.
 
 If you pause and then go on before the answer starts, both parts become one question. You can also talk over
-an answer to ask something else. Headphones make this, and watching videos, more reliable.
+an answer to ask something else; it goes quiet once you have talked for about two seconds. Headphones make this, and watching videos, more reliable.
+
+While Claude or Grok is searching or doing something else that takes time, just keep talking to add to your question:
+"only ones under 1000 dollars". It reads that after its current step and carries on without starting over. To ask
+something unrelated instead, say "stop" first. ChatGPT starts over when you do this.
 
 When an answer takes a while, the window shows for how long the AI has been working and its latest steps, such as
 "Searching the web for …" or "Reading python.org". Afterwards, click "5 steps in 1:12" below the answer to see them all.

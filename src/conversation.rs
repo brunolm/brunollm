@@ -105,6 +105,24 @@ impl Conversation {
         id
     }
 
+    /// Whether the AI is using tools for the answer, which can take long.
+    pub fn is_working_on(&self, id: u64) -> bool {
+        self.exchanges.iter().any(|exchange| {
+            exchange.id == id
+                && exchange.progress == Progress::Answering
+                && !exchange.steps.is_empty()
+        })
+    }
+
+    /// Adds what the user said while the AI was working. Does nothing if the answer was stopped or the
+    /// conversation was reset in the meantime.
+    pub fn add_to_question(&mut self, id: u64, text: &str) {
+        if let Some(exchange) = self.find_answering(id) {
+            exchange.question.push('\n');
+            exchange.question.push_str(text);
+        }
+    }
+
     /// Does nothing if the answer was stopped or the conversation was reset in the meantime.
     pub fn append(&mut self, id: u64, text: &str) {
         if let Some(exchange) = self.find_answering(id) {
@@ -141,10 +159,16 @@ impl Conversation {
         }
     }
 
-    /// Takes back the latest question, along with its answer, unless it failed or was stopped.
+    /// Takes back the latest question, along with its answer, unless it failed, was stopped, or took work that
+    /// would have to be done again.
     pub fn withdraw(&mut self, id: u64) -> Option<String> {
         let latest = self.exchanges.pop_if(|exchange| {
-            exchange.id == id && matches!(exchange.progress, Progress::Answering | Progress::Done)
+            exchange.id == id
+                && match exchange.progress {
+                    Progress::Answering => true,
+                    Progress::Done => exchange.steps.is_empty(),
+                    Progress::Failed(_) | Progress::Stopped => false,
+                }
         })?;
         self.save();
         Some(latest.question)
@@ -357,6 +381,25 @@ mod tests {
         let exchange = &conversation.exchanges()[0];
         assert_eq!(exchange.steps, ["Searching", "Reading", "Searching"]);
         assert_eq!(exchange.time_taken(), exchange.time_taken());
+    }
+
+    #[test]
+    fn a_question_can_be_added_to_while_the_ai_works() {
+        let mut conversation = Conversation::unsaved();
+        let id = conversation.begin("Find a laptop".into(), "AI".into());
+        assert!(!conversation.is_working_on(id));
+        conversation.add_step(id, "Searching".into());
+        assert!(conversation.is_working_on(id));
+        conversation.add_to_question(id, "Under 1000 dollars");
+        conversation.append(id, "This one.");
+        conversation.finish(id, Ok(()));
+
+        assert!(!conversation.is_working_on(id));
+        assert_eq!(
+            conversation.context(),
+            "User: Find a laptop\nUnder 1000 dollars\nYou: This one.\n"
+        );
+        assert_eq!(conversation.withdraw(id), None);
     }
 
     #[test]

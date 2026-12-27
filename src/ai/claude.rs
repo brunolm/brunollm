@@ -2,6 +2,7 @@ use std::process::Command;
 
 use serde_json::{Map, Value, json};
 
+use super::additions::Format;
 use super::{Call, Event, Request, to_base64};
 use crate::control::{INPUT, RESUME_TOOL, SERVERS};
 use crate::step;
@@ -32,11 +33,21 @@ pub fn call(request: &Request, instructions: &str, prompt: &str) -> Call {
             command.arg("--safe-mode");
         }
     }
+    let takes_additions = request.has_tools();
+    if takes_additions {
+        // Tells when Claude has read a message.
+        command.arg("--replay-user-messages");
+    }
+    let mut dialog = Dialog::default();
     Call {
         command,
         input: input(request, prompt),
-        is_dialog: false,
-        parse_event: Box::new(parse_event),
+        is_dialog: takes_additions,
+        additions: takes_additions.then(|| Format {
+            encode: Box::new(|text| Some(message(json!([{ "type": "text", "text": text }])))),
+            confirms: true,
+        }),
+        parse_event: Box::new(move |line| dialog.hear(line)),
     }
 }
 
@@ -90,12 +101,37 @@ fn input(request: &Request, prompt: &str) -> String {
         })
         .collect();
     content.push(json!({ "type": "text", "text": prompt }));
+    message(content.into())
+}
+
+fn message(content: Value) -> String {
     let message = json!({ "role": "user", "content": content });
     format!("{}\n", json!({ "type": "user", "message": message }))
 }
 
-fn parse_event(line: &str) -> Option<Event> {
-    let event: Value = serde_json::from_str(line).ok()?;
+#[derive(Default)]
+struct Dialog {
+    /// Whether subagents are still working in the background. Claude goes on when they are done.
+    has_helpers: bool,
+}
+
+impl Dialog {
+    fn hear(&mut self, line: &str) -> Option<Event> {
+        let event: Value = serde_json::from_str(line).ok()?;
+        if event["subtype"] == "background_tasks_changed" {
+            let mut tasks = event["tasks"].as_array()?.iter();
+            // A command in the background, such as a server, may never end.
+            self.has_helpers = tasks.any(|task| task["task_type"] != "local_bash");
+            return None;
+        }
+        match parse_event(&event)? {
+            Event::Finished(Ok(())) if self.has_helpers => Some(Event::Text("\n".into())),
+            event => Some(event),
+        }
+    }
+}
+
+fn parse_event(event: &Value) -> Option<Event> {
     match event["type"].as_str()? {
         // What a subagent writes is for Claude, not for the user.
         "stream_event" if event["parent_tool_use_id"].is_string() => None,
@@ -114,6 +150,14 @@ fn parse_event(line: &str) -> Option<Event> {
             let call = content.iter().find(|block| block["type"] == "tool_use")?;
             step::describe(call["name"].as_str()?, &call["input"]).map(Event::Step)
         }
+        "user" if event["isReplay"] == true => {
+            let content = event["message"]["content"].as_array()?;
+            let texts: Vec<_> = content
+                .iter()
+                .filter_map(|part| part["text"].as_str())
+                .collect();
+            Some(Event::Read(texts.join("\n")))
+        }
         "result" if event["is_error"] == true => {
             let message = event["result"].as_str().unwrap_or("an unknown error");
             Some(Event::Finished(Err(message.to_owned())))
@@ -127,6 +171,10 @@ fn parse_event(line: &str) -> Option<Event> {
 mod tests {
     use super::*;
     use crate::settings::{Choice, Provider};
+
+    fn parse_event(line: &str) -> Option<Event> {
+        Dialog::default().hear(line)
+    }
 
     #[test]
     fn silences_the_stop_hook_with_every_kind_of_access() {
@@ -182,6 +230,26 @@ mod tests {
             parse_event(r#"{"type":"result","is_error":true,"result":"Not logged in"}"#),
             Some(Event::Finished(Err("Not logged in".into())))
         );
+    }
+
+    #[test]
+    fn is_not_finished_while_subagents_work() {
+        let tasks = |tasks: Value| {
+            json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks })
+                .to_string()
+        };
+        let result = r#"{"type":"result","is_error":false,"result":"4"}"#;
+        let mut dialog = Dialog::default();
+        dialog.hear(&tasks(json!([{ "task_type": "local_agent" }])));
+        assert_eq!(dialog.hear(result), Some(Event::Text("\n".into())));
+        dialog.hear(&tasks(json!([{ "task_type": "local_bash" }])));
+        assert_eq!(dialog.hear(result), Some(Event::Finished(Ok(()))));
+    }
+
+    #[test]
+    fn notices_what_claude_has_read() {
+        let replay = r#"{"type":"user","isReplay":true,"message":{"content":[{"type":"text","text":"Also this"}]}}"#;
+        assert_eq!(parse_event(replay), Some(Event::Read("Also this".into())));
     }
 
     #[test]

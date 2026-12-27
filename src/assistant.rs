@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::ai::{self, Request, Update};
+use crate::ai::{self, Additions, Request, Update};
 use crate::background::Background;
 use crate::cancellation::Cancellation;
 use crate::command::{self, Command};
@@ -43,7 +43,12 @@ pub struct State {
     /// Whether the AI may use the mouse and keyboard. Always off at first.
     pub control: bool,
     /// The question whose answer belongs to the voice's current turn.
-    latest_question: Option<u64>,
+    latest_question: Option<Question>,
+}
+
+struct Question {
+    id: u64,
+    additions: Arc<Additions>,
 }
 
 /// State shared by the listener, the AI workers, and the UI.
@@ -128,7 +133,27 @@ impl Assistant {
     /// Keeps an answer from starting while the user is still talking. A video that the microphone picks up
     /// would otherwise hold it up for as long as it plays.
     pub fn hold_voice(&self, held: bool) {
-        self.voice().hold(held && !self.computer.is_playing());
+        let attentive = self.state().session.is_attentive();
+        self.voice()
+            .hold(held && attentive && !self.computer.is_playing());
+        if !held || !attentive {
+            self.voice().pause(false);
+        }
+    }
+
+    /// Pauses the voice for a user who keeps talking over it, until `hold_voice` is told that they are done.
+    /// Both texts cover the last moments, and tell the user apart from the voice and the computer.
+    pub fn give_way(&self, transcript: &str, computer_said: &str) {
+        if !self.state().session.is_attentive() {
+            return;
+        }
+        let Some(transcript) = transcript::clean(transcript) else {
+            return;
+        };
+        self.background.lock().unwrap().set_computer(computer_said);
+        if self.interpret_over_background(transcript, true).is_some() {
+            self.voice().pause(true);
+        }
     }
 
     pub fn set_voice_speed(&self, speed: f32) {
@@ -142,7 +167,17 @@ impl Assistant {
     /// Obeys an order to go quiet as soon as it is heard, because the voice can keep an utterance from
     /// ever ending. The same words are heard again as part of the finished utterance.
     pub fn hear_over_voice(self: &Arc<Self>, transcript: &str) {
-        if !self.state().session.is_active() {
+        let (active, muted) = {
+            let session = &self.state().session;
+            (session.is_active(), session.is_muted())
+        };
+        if !active {
+            return;
+        }
+        if muted {
+            if self.command_over_background(transcript) == Some(Command::Mute(false)) {
+                self.set_muted(false);
+            }
             return;
         }
         let told_to_stop = {
@@ -154,8 +189,10 @@ impl Assistant {
             self.stop();
             return;
         }
-        if self.command_over_background(transcript) == Some(Command::Sleep) {
-            self.set_active(false);
+        match self.command_over_background(transcript) {
+            Some(Command::Sleep) => self.set_active(false),
+            Some(Command::Mute(true)) => self.set_muted(true),
+            _ => {}
         }
     }
 
@@ -179,8 +216,8 @@ impl Assistant {
 
         let action = self.update(|state| {
             let action = state.session.hear(&transcript);
-            // What is said while asleep is never kept or shown.
-            state.last_heard = if state.session.is_active() {
+            // What is said while asleep or muted is never kept or shown.
+            state.last_heard = if state.session.is_attentive() {
                 transcript.clone()
             } else {
                 String::new()
@@ -197,7 +234,7 @@ impl Assistant {
             Some(Action::ClearTranscript) => self.computer.captions().lines.clear(),
             Some(Action::Sleep) => self.fall_asleep(),
             Some(Action::Wake) => self.announce(&self.waking_up),
-            None => {}
+            Some(Action::Mute(_)) | None => {}
         }
     }
 
@@ -211,6 +248,14 @@ impl Assistant {
         } else {
             self.fall_asleep();
         }
+    }
+
+    /// An answer in progress goes on.
+    pub fn set_muted(&self, muted: bool) {
+        self.update(|state| {
+            state.session.set_muted(muted);
+            state.last_heard.clear();
+        });
     }
 
     pub fn reset(&self) {
@@ -250,6 +295,9 @@ impl Assistant {
     }
 
     fn ask(self: &Arc<Self>, question: String) {
+        if self.add_to_running(&question) {
+            return;
+        }
         let continued = self.withdraw_unheard();
         // Ends an answer that the user talked over.
         self.cancel_running();
@@ -265,6 +313,7 @@ impl Assistant {
         };
         let screen = self.screen.recording().pick(pictures);
         let computer_audio = self.computer.context(caption_lines);
+        let additions = Arc::new(Additions::default());
         let (id, request, voice) = self.update(|state| {
             state.conversation.stop_answering();
             let conversation = state.conversation.context();
@@ -272,7 +321,10 @@ impl Assistant {
             let choice = state.settings.choice().clone();
             let answered_by = format!("{} ({})", provider.label(), choice.model);
             let id = state.conversation.begin(question.clone(), answered_by);
-            state.latest_question = Some(id);
+            state.latest_question = Some(Question {
+                id,
+                additions: Arc::clone(&additions),
+            });
             let request = Request {
                 question,
                 conversation,
@@ -296,7 +348,7 @@ impl Assistant {
         thread::spawn(move || {
             let request = request.with_closeups();
             let mut sentences = Sentences::default();
-            let result = ai::ask(&request, &cancellation, |update| {
+            let result = ai::ask(&request, &cancellation, &additions, |update| {
                 let text = match update {
                     Update::Text(text) => text,
                     Update::Step(step) => {
@@ -316,6 +368,25 @@ impl Assistant {
         });
     }
 
+    /// Lets the AI go on with what it is working on, so that nothing it has found is lost.
+    fn add_to_running(&self, text: &str) -> bool {
+        let (id, additions) = {
+            let state = self.state();
+            let Some(latest) = &state.latest_question else {
+                return false;
+            };
+            if !state.conversation.is_working_on(latest.id) {
+                return false;
+            }
+            (latest.id, Arc::clone(&latest.additions))
+        };
+        let is_added = additions.add(text);
+        if is_added {
+            self.update(|state| state.conversation.add_to_question(id, text));
+        }
+        is_added
+    }
+
     /// Takes back the latest question if its answer has not been heard yet: the user paused and then
     /// went on, so both parts belong together.
     fn withdraw_unheard(&self) -> Option<String> {
@@ -325,7 +396,9 @@ impl Assistant {
             if has_started || !(will_be_heard || state.conversation.is_answering()) {
                 return None;
             }
-            state.conversation.withdraw(state.latest_question?)
+            state
+                .conversation
+                .withdraw(state.latest_question.as_ref()?.id)
         })
     }
 

@@ -1,3 +1,4 @@
+mod additions;
 mod chatgpt;
 mod claude;
 mod grok;
@@ -9,6 +10,8 @@ use std::thread;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 
+pub use self::additions::Additions;
+use self::additions::Format;
 use crate::cancellation::Cancellation;
 use crate::closeups;
 use crate::control;
@@ -33,6 +36,11 @@ pub struct Request {
 }
 
 impl Request {
+    /// Whether the AI has tools, so that an answer can take long enough to add something to the question.
+    fn has_tools(&self) -> bool {
+        self.control || self.full_access && self.provider.supports_full_access()
+    }
+
     /// Gives an AI that aims with the pictures only closeups of how every monitor looks right now. With
     /// earlier pictures too, Grok rarely finds the target.
     pub fn with_closeups(mut self) -> Self {
@@ -60,6 +68,8 @@ enum Event {
     Text(String),
     Step(String),
     Reply(String),
+    /// The AI has read the additions in this text.
+    Read(String),
     Finished(Result<(), String>),
 }
 
@@ -71,12 +81,15 @@ struct Call {
     input: String,
     /// Whether the tool expects replies while it runs, instead of an end to its input.
     is_dialog: bool,
+    /// How to add to the question while the tool runs, if that is possible.
+    additions: Option<Format>,
     /// Understands a line of output. Dropped after the tool has ended, along with whatever it owns.
     parse_event: ParseEvent,
 }
 
 /// Runs the provider's command-line tool, calling `on_update` with each piece of the answer and each step
-/// towards it as they arrive. Cancelling ends it with an error.
+/// towards it as they arrive. Cancelling ends it with an error. Whatever is added through `additions` in the
+/// meantime becomes part of the answer.
 ///
 /// Unless `Request::control` or `Request::full_access` is set, every provider runs without the ability to
 /// act, so that speech picked up by an always-on microphone can never do more than get an answer. With
@@ -85,6 +98,7 @@ struct Call {
 pub fn ask(
     request: &Request,
     cancellation: &Cancellation,
+    additions: &Additions,
     mut on_update: impl FnMut(Update),
 ) -> Result<()> {
     let provider = request.provider;
@@ -97,6 +111,7 @@ pub fn ask(
         mut command,
         input,
         is_dialog,
+        additions: format,
         mut parse_event,
     } = match provider {
         Provider::Claude => claude::call(request, &instructions, &prompt),
@@ -132,6 +147,7 @@ pub fn ask(
     if !is_dialog {
         stdin = None;
     }
+    additions.open(stdin, format);
 
     let stdout = program.child.stdout.take().context("no stdout")?;
     cancellation.guard(program);
@@ -140,11 +156,14 @@ pub fn ask(
         match parse_event(&line?) {
             Some(Event::Text(text)) => on_update(Update::Text(&text)),
             Some(Event::Step(step)) => on_update(Update::Step(step)),
-            Some(Event::Reply(reply)) => {
-                if let Some(stdin) = &mut stdin {
-                    let _ = stdin.write_all(reply.as_bytes());
-                }
+            Some(Event::Reply(reply)) => additions.reply(&reply),
+            Some(Event::Read(text)) => {
+                additions.mark_read(&text);
+                // Keeps what is said about it apart from what was said before.
+                on_update(Update::Text("\n"));
             }
+            // Keeps the next answer apart from this one.
+            Some(Event::Finished(Ok(()))) if !additions.finish() => on_update(Update::Text("\n")),
             Some(Event::Finished(result)) => {
                 outcome = Some(result);
                 break;
@@ -204,6 +223,9 @@ const FULL_ACCESS: &str = "You have the user's own setup of your app: their inst
      user's next message to agree. You start over with each message and remember only what was said out \
      loud, so include what you will need in order to go on. Nobody can click a permission prompt; if \
      something is refused, say so and do not work around it.";
+
+const ADDITIONS: &str = "The user may say more while you work. Take it into account from then on without \
+     starting over. If you have already answered by then, say only what is new.";
 
 const NO_CONTROL: &str = "The mouse and keyboard are off. If the user asks for something that needs them, \
      tell them to turn on Control computer in the app.";
@@ -272,6 +294,11 @@ fn instructions(request: &Request) -> String {
         (false, true) => control,
         (false, false) => NO_TOOLS.to_owned(),
     };
+    let abilities = if request.has_tools() {
+        format!("{abilities}\n\n{ADDITIONS}")
+    } else {
+        abilities
+    };
     let now = chrono::Local::now().format("%A, %B %-d, %Y, %-I:%M %p (UTC%:z)");
     format!(
         "You are BrunoLLM, a personal AI assistant in a spoken conversation. A voice reads your \
@@ -335,11 +362,16 @@ mod tests {
 
     fn answer(request: &Request) -> String {
         let mut answer = String::new();
-        ask(request, &Cancellation::default(), |update| {
-            if let Update::Text(text) = update {
-                answer.push_str(text);
-            }
-        })
+        ask(
+            request,
+            &Cancellation::default(),
+            &Additions::default(),
+            |update| {
+                if let Update::Text(text) = update {
+                    answer.push_str(text);
+                }
+            },
+        )
         .unwrap();
         answer
     }
@@ -520,14 +552,77 @@ mod tests {
             let mut request = request(provider, question);
             request.control = true;
             let mut steps = Vec::new();
-            ask(&request, &Cancellation::default(), |update| {
-                if let Update::Step(step) = update {
-                    steps.push(step);
-                }
-            })
+            ask(
+                &request,
+                &Cancellation::default(),
+                &Additions::default(),
+                |update| {
+                    if let Update::Step(step) = update {
+                        steps.push(step);
+                    }
+                },
+            )
             .unwrap();
             println!("{provider:?}: {steps:?}");
             assert!(steps.contains(&"Looking at the screen".to_owned()));
         }
+    }
+
+    /// Adds to a question once the AI works on it, or once it has begun to answer.
+    fn answer_with_addition(provider: Provider, too_late: bool) -> String {
+        let question = "Run the shell command `sleep 3` once and nothing else. Then name the capital of \
+                        France, and tell a story about a boat in about 100 words.";
+        let mut request = request(provider, question);
+        request.full_access = true;
+        let additions = Additions::default();
+        let (mut answer, mut works, mut added) = (String::new(), false, false);
+        ask(&request, &Cancellation::default(), &additions, |update| {
+            let is_answer = match update {
+                Update::Step(_) => {
+                    works = true;
+                    false
+                }
+                Update::Text(text) => {
+                    answer.push_str(text);
+                    !text.trim().is_empty()
+                }
+            };
+            if !added && works && is_answer == too_late {
+                added = additions.add("Also name the capital of Japan.");
+                assert!(added);
+            }
+        })
+        .unwrap();
+        answer
+    }
+
+    #[test]
+    #[ignore = "uses the real accounts"]
+    fn additions_become_part_of_the_answer() {
+        let answers = [Provider::Claude, Provider::Grok].map(|provider| {
+            [false, true].map(|too_late| {
+                let answer = thread::spawn(move || answer_with_addition(provider, too_late));
+                (provider, too_late, answer)
+            })
+        });
+        for (provider, too_late, answer) in answers.into_iter().flatten() {
+            let answer = answer.join().unwrap();
+            println!("{provider:?}, too late: {too_late}\n{answer}\n");
+            assert!(answer.contains("Paris"));
+            assert_eq!(answer.matches("Tokyo").count(), 1);
+        }
+    }
+
+    #[test]
+    #[ignore = "uses the real accounts"]
+    fn claude_waits_for_its_helpers() {
+        let question = "Start one general-purpose agent in the background that runs `sleep 5` in the shell and \
+                        then replies with 6 times 7. End your turn right after starting it, and when it \
+                        reports back, tell me its number.";
+        let mut request = request(Provider::Claude, question);
+        request.full_access = true;
+        let answer = answer(&request);
+        println!("{answer}");
+        assert!(answer.contains("42") || answer.to_lowercase().contains("forty-two"));
     }
 }

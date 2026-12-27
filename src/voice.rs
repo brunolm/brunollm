@@ -75,6 +75,11 @@ impl Voice {
         self.queue.lock().unwrap().hold(held);
     }
 
+    /// Interrupts the current turn without dropping the rest of it.
+    pub fn pause(&self, paused: bool) {
+        self.queue.lock().unwrap().pause(paused);
+    }
+
     /// 1 is the normal speed.
     pub fn set_speed(&self, speed: f32) {
         self.queue.lock().unwrap().set_speed(speed);

@@ -28,6 +28,7 @@ pub struct Queue {
     sample_rate: u32,
     started: bool,
     held: bool,
+    paused: bool,
     last_played: Option<Instant>,
 }
 
@@ -44,6 +45,7 @@ impl Queue {
             sample_rate: UNTIL_A_SPEAKER_IS_OPEN,
             started: false,
             held: false,
+            paused: false,
             last_played: None,
         }
     }
@@ -57,7 +59,7 @@ impl Queue {
     }
 
     pub fn is_playing(&self) -> bool {
-        self.started && !self.is_empty()
+        self.started && !self.paused && !self.is_empty()
     }
 
     pub fn has_started(&self) -> bool {
@@ -71,6 +73,11 @@ impl Queue {
     /// While held, a turn that has not started yet stays silent. One that has started plays on.
     pub fn hold(&mut self, held: bool) {
         self.held = held;
+    }
+
+    /// While paused, nothing is played, and nothing is lost either.
+    pub fn pause(&mut self, paused: bool) {
+        self.paused = paused;
     }
 
     /// Takes effect right away, also for what is being spoken.
@@ -94,7 +101,7 @@ impl Queue {
 
     /// Returns the next sample to play, or nothing for silence.
     fn next_sample(&mut self) -> Option<f32> {
-        if self.held && !self.started {
+        if self.paused || self.held && !self.started {
             return None;
         }
         if self.ready.is_empty() {
@@ -250,6 +257,22 @@ mod tests {
         queue.push(second, &[0.4]);
         assert_eq!(queue.next_sample(), Some(0.4));
         assert_eq!(queue.next_sample(), None);
+    }
+
+    #[test]
+    fn a_paused_turn_goes_on_where_it_was() {
+        let mut queue = Queue::new();
+        let turn = queue.next_turn();
+        queue.arriving.begin(0);
+        queue.push(turn, &[0.1, 0.2]);
+        assert_eq!(queue.next_sample(), Some(0.1));
+
+        queue.pause(true);
+        assert_eq!(queue.next_sample(), None);
+        assert!(!queue.is_playing());
+
+        queue.pause(false);
+        assert_eq!(queue.next_sample(), Some(0.2));
     }
 
     #[test]

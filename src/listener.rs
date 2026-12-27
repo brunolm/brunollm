@@ -27,6 +27,9 @@ const HISTORY: usize = SAMPLE_RATE as usize * (PAUSES.max_utterance_seconds as u
 /// How often recent speech is checked for an order to go quiet while the voice is talking.
 const STOP_CHECK_INTERVAL: usize = SAMPLE_RATE as usize / 2;
 const STOP_CHECK_LENGTH: usize = SAMPLE_RATE as usize * 2;
+/// How long the user has to talk over the voice before it pauses. Noticing takes up to half a second more,
+/// so it goes quiet after about two seconds.
+const GIVE_WAY_AFTER: usize = SAMPLE_RATE as usize * 3 / 2;
 
 pub fn spawn(
     assistant: Arc<Assistant>,
@@ -78,6 +81,7 @@ fn listen(
     let mut pending: Vec<f32> = Vec::new();
     let mut history = History::new(HISTORY);
     let mut next_stop_check = 0;
+    let mut talking_since = None;
     loop {
         let chunk = capture
             .chunks
@@ -96,11 +100,21 @@ fn listen(
         let end = history.end();
         if detector.detected() {
             assistant.hold_voice(true);
+            talking_since.get_or_insert(end);
+        } else {
+            talking_since = None;
         }
         if end >= next_stop_check && detector.detected() && assistant.is_speaking() {
             next_stop_check = end + STOP_CHECK_INTERVAL;
             let recent = history.around(end.saturating_sub(STOP_CHECK_LENGTH), end, 0);
-            assistant.hear_over_voice(&engine.transcribe_user(recent)?);
+            let transcript = engine.transcribe_user(recent)?;
+            assistant.hear_over_voice(&transcript);
+            if talking_since.is_some_and(|since| end - since >= GIVE_WAY_AFTER) {
+                let now = Instant::now();
+                let started = now - samples_to_duration(STOP_CHECK_LENGTH);
+                let computer_said = transcribe_computer(engine, computer, started, now)?;
+                assistant.give_way(&transcript, &computer_said);
+            }
         }
 
         while let Some(segment) = detector.front() {
@@ -111,14 +125,23 @@ fn listen(
 
             let transcript = engine.transcribe_user(history.around(from, to, UTTERANCE_MARGIN))?;
             detector.pop();
-            let computer_said = match computer.played(started, ended) {
-                Some(samples) => engine.transcribe(&samples)?,
-                None => String::new(),
-            };
+            let computer_said = transcribe_computer(engine, computer, started, ended)?;
             assistant.hear(&transcript, &computer_said, started);
         }
         // Released only now, so that an answer cannot start while the last words are being transcribed.
         assistant.hold_voice(detector.detected());
+    }
+}
+
+fn transcribe_computer(
+    engine: &SpeechEngine,
+    computer: &Computer,
+    started: Instant,
+    ended: Instant,
+) -> Result<String> {
+    match computer.played(started, ended) {
+        Some(samples) => engine.transcribe(&samples),
+        None => Ok(String::new()),
     }
 }
 

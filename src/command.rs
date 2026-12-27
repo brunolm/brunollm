@@ -2,6 +2,7 @@
 pub enum Command {
     Sleep,
     Wake,
+    Mute(bool),
     Stop,
     Reset,
     Transcribe(bool),
@@ -16,6 +17,8 @@ impl Command {
         match self {
             Self::Sleep => "sleep",
             Self::Wake => "wake up",
+            Self::Mute(true) => "mute",
+            Self::Mute(false) => "unmute",
             Self::Stop => "stop",
             Self::Reset => "reset",
             Self::Transcribe(true) => "start transcribing",
@@ -83,6 +86,8 @@ fn parse_words(words: &[&str]) -> Option<Command> {
     match words {
         ["sleep"] | ["go", "to", "sleep"] => Some(Command::Sleep),
         ["wake", "up"] | ["wakeup"] => Some(Command::Wake),
+        ["mute"] => Some(Command::Mute(true)),
+        ["unmute" | "unmuted"] | ["un", "mute"] => Some(Command::Mute(false)),
         ["stop"] | ["stop", "talking"] => Some(Command::Stop),
         ["reset"]
         | ["reset", "conversation"]
@@ -120,6 +125,9 @@ mod tests {
             ("Okay, go to sleep now.", Command::Sleep),
             ("Wake up!", Command::Wake),
             ("Wake-up", Command::Wake),
+            ("Mute.", Command::Mute(true)),
+            ("Unmute!", Command::Mute(false)),
+            ("Un-mute, please.", Command::Mute(false)),
             ("Stop!", Command::Stop),
             ("Stop talking, please.", Command::Stop),
             ("Reset.", Command::Reset),
@@ -144,6 +152,8 @@ mod tests {
         for said in [
             "How much sleep do I need?",
             "When should I wake up?",
+            "How do I mute a tab?",
+            "Unmute the video.",
             "How do I stop a Windows service?",
             "Stop signs are red, why?",
             "How do I reset my router?",

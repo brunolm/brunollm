@@ -13,7 +13,7 @@ const WHISPER_MODEL: &str = r"models\ggml-small.en-q5_1.bin";
 const WHISPER_SERVER: &str = r"models\whisper-cuda\Release\whisper-server.exe";
 /// Steers recognition towards the commands and towards names it would otherwise mishear. Larger Whisper
 /// models turn background noise into the words listed here, so recheck noise when changing the model.
-const EXPECTED_WORDS: &str = "Sleep. Wake up. Stop. Reset. Go to sleep. Start transcribing. Stop transcribing. \
+const EXPECTED_WORDS: &str = "Sleep. Wake up. Stop. Reset. Go to sleep. Mute. Unmute. Start transcribing. Stop transcribing. \
     Reset transcribing. Start watching my screen. Focus. Unfocus. BrunoLLM, Claude, ChatGPT, Grok, \
     TypeScript, JavaScript, React, Node.js, Nullstack, C#, GitHub, VS Code, Docker, PostgreSQL.";
 

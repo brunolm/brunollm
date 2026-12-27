@@ -2,12 +2,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Button, CentralPanel, Color32, ComboBox, Frame, Label, Layout, Margin, Panel,
-    ProgressBar, RichText, Slider, Ui, ViewportCommand, WindowLevel,
+    Align, Button, CentralPanel, Color32, ComboBox, Frame, IntoAtoms, Label, Layout, Margin, Panel,
+    ProgressBar, RichText, Separator, Slider, Ui, ViewportCommand, WindowLevel,
 };
 
 use crate::assistant::{Assistant, Microphone, State};
 use crate::audio::Source;
+use crate::button_icon::ButtonIcon;
 use crate::caption_panel;
 use crate::computer::Computer;
 use crate::conversation::Conversation;
@@ -45,6 +46,7 @@ pub struct App {
 
 enum Click {
     SetActive(bool),
+    SetMuted(bool),
     Stop,
     Reset,
 }
@@ -125,15 +127,13 @@ impl eframe::App for App {
 
         let mut clicked = Panel::top("header")
             .frame(panel)
-            .show(ui, |ui| {
-                header(ui, &mut state, &self.focus, &self.voices, speaking)
-            })
+            .show(ui, |ui| header(ui, &mut state, &self.focus, speaking))
             .inner;
         Panel::top("settings")
             .frame(panel.inner_margin(Margin::symmetric(18, 10)))
             .show(ui, |ui| {
                 let error = self.settings_error.clone().or_else(|| self.focus.error());
-                settings_row(ui, &mut state.settings, error.as_deref());
+                settings_row(ui, &mut state.settings, &self.voices, error.as_deref());
             });
         Panel::bottom("microphone")
             .frame(panel)
@@ -189,6 +189,7 @@ impl eframe::App for App {
 
         match clicked {
             Some(Click::SetActive(active)) => self.assistant.set_active(active),
+            Some(Click::SetMuted(muted)) => self.assistant.set_muted(muted),
             Some(Click::Stop) => self.assistant.stop(),
             Some(Click::Reset) => self.assistant.reset(),
             None => {}
@@ -216,13 +217,7 @@ fn saved_file(source: &Source, name: &str) -> Option<PathBuf> {
 }
 
 /// Returns the clicked button instead of acting on it, because acting needs the lock that `state` holds.
-fn header(
-    ui: &mut Ui,
-    state: &mut State,
-    focus: &Focus,
-    voices: &[Sample],
-    speaking: bool,
-) -> Option<Click> {
+fn header(ui: &mut Ui, state: &mut State, focus: &Focus, speaking: bool) -> Option<Click> {
     let mut clicked = None;
     let active = state.session.is_active();
     ui.horizontal(|ui| {
@@ -244,65 +239,69 @@ fn header(
             // A fixed width keeps the other buttons still when the text changes.
             ui.add_sized([70.0, 40.0], Label::new(RichText::new(label).size(15.0)));
 
+            let muted = state.session.is_muted();
+            let mute = ui
+                .add_enabled_ui(active, |ui| toggle(ui, muted, "Mute", ERROR, BORDER))
+                .inner
+                .on_hover_text("Ignore the microphone without ending an answer")
+                .on_disabled_hover_text("Only while awake");
+            if mute.clicked() {
+                clicked = Some(Click::SetMuted(!muted));
+            }
+            ui.add_sized([50.0, 40.0], Label::new(RichText::new("Mute").size(15.0)));
+
             let has_conversation = !state.conversation.exchanges().is_empty();
             let reset = ui
-                .add_enabled(has_conversation, secondary_button("Reset"))
+                .add_enabled(
+                    has_conversation,
+                    secondary_button((ButtonIcon::Reset.atom(), button_text("Reset"))),
+                )
                 .on_hover_text("Forget this conversation and start a new one");
             if reset.clicked() {
                 clicked = Some(Click::Reset);
             }
             let busy = speaking || state.conversation.is_answering();
             let stop = ui
-                .add_enabled(busy, secondary_button("Stop"))
+                .add_enabled(
+                    busy,
+                    secondary_button((ButtonIcon::Stop.atom(), button_text("Stop"))),
+                )
                 .on_hover_text("Stop answering and talking");
             if stop.clicked() {
                 clicked = Some(Click::Stop);
             }
+            // Sets what changes the window and other apps apart from what changes the conversation.
+            ui.add_sized([12.0, 28.0], Separator::default().vertical());
             let on_top = &mut state.settings.always_on_top;
             let pin = ui
-                .add(switch_button("Pin", *on_top))
+                .add(switch_button(
+                    (ButtonIcon::Pin.atom(), button_text("Pin")),
+                    *on_top,
+                ))
                 .on_hover_text("Always on top: keep this window above all others");
             if pin.clicked() {
                 *on_top = !*on_top;
             }
             let focused = focus.is_on();
             let focus_button = ui
-                .add(switch_button("Focus", focused))
+                .add(switch_button(
+                    (ButtonIcon::Focus.atom(), button_text("Focus")),
+                    focused,
+                ))
                 .on_hover_text("Turn every other app down to 20% of its volume until you unfocus");
             if focus_button.clicked() {
                 focus.set(!focused);
-            }
-            if !voices.is_empty() {
-                ui.add_space(8.0);
-                voice_picker(ui, &mut state.settings.voice, voices);
             }
         });
     });
     clicked
 }
 
-/// Added from right to left, like everything beside it.
-fn voice_picker(ui: &mut Ui, selected: &mut String, voices: &[Sample]) {
-    ComboBox::from_id_salt("voice")
-        .width(130.0)
-        .height(480.0)
-        .selected_text(selected.as_str())
-        .show_ui(ui, |ui| {
-            for group in voices.chunk_by(|one, next| one.category == next.category) {
-                ui.label(RichText::new(&group[0].category).size(12.0).color(MUTED));
-                for voice in group {
-                    ui.selectable_value(selected, voice.name.clone(), &voice.name);
-                }
-                ui.add_space(6.0);
-            }
-        });
-    ui.label(RichText::new("Voice").size(14.0));
-}
-
-fn settings_row(ui: &mut Ui, settings: &mut Settings, error: Option<&str>) {
+fn settings_row(ui: &mut Ui, settings: &mut Settings, voices: &[Sample], error: Option<&str>) {
     const ROW_HEIGHT: f32 = 32.0;
     let mut provider = settings.provider;
     let mut speed = settings.voice_speed;
+    let mut voice = settings.voice.clone();
     let providers = Provider::ALL.map(|provider| (provider, provider.label()));
     let choice = settings.choice();
     let model = choice.make_valid(provider);
@@ -327,14 +326,38 @@ fn settings_row(ui: &mut Ui, settings: &mut Settings, error: Option<&str>) {
                 ui.add_space(12.0);
                 picker(ui, "Effort", 130.0, &mut choice.effort, &efforts);
             },
-            &mut |ui| speed_slider(ui, &mut speed),
+            &mut |ui| {
+                if !voices.is_empty() {
+                    voice_picker(ui, &mut voice, voices);
+                    ui.add_space(12.0);
+                }
+                speed_slider(ui, &mut speed);
+            },
         ],
     );
     settings.provider = provider;
     settings.voice_speed = speed;
+    settings.voice = voice;
     if let Some(error) = error {
         ui.label(RichText::new(error).color(ERROR));
     }
+}
+
+fn voice_picker(ui: &mut Ui, selected: &mut String, voices: &[Sample]) {
+    ui.label(RichText::new("Voice").size(14.0));
+    ComboBox::from_id_salt("voice")
+        .width(130.0)
+        .height(480.0)
+        .selected_text(selected.as_str())
+        .show_ui(ui, |ui| {
+            for group in voices.chunk_by(|one, next| one.category == next.category) {
+                ui.label(RichText::new(&group[0].category).size(12.0).color(MUTED));
+                for voice in group {
+                    ui.selectable_value(selected, voice.name.clone(), &voice.name);
+                }
+                ui.add_space(6.0);
+            }
+        });
 }
 
 fn speed_slider(ui: &mut Ui, speed: &mut f32) {
@@ -370,16 +393,20 @@ fn picker<T: Clone + PartialEq>(
 }
 
 /// A button that stays highlighted while it is on.
-fn switch_button(label: &str, on: bool) -> Button<'_> {
+fn switch_button<'a>(content: impl IntoAtoms<'a>, on: bool) -> Button<'a> {
     let fill = if on { ACCENT } else { SURFACE };
-    secondary_button(label).fill(fill)
+    secondary_button(content).fill(fill)
 }
 
-fn secondary_button(label: &str) -> Button<'_> {
-    Button::new(RichText::new(label).size(14.0))
+fn secondary_button<'a>(content: impl IntoAtoms<'a>) -> Button<'a> {
+    Button::new(content)
         .fill(SURFACE)
         .corner_radius(RADIUS)
         .min_size([64.0, 40.0].into())
+}
+
+fn button_text(text: &str) -> RichText {
+    RichText::new(text).size(14.0)
 }
 
 fn status(state: &State) -> (&'static str, Color32) {
@@ -390,6 +417,9 @@ fn status(state: &State) -> (&'static str, Color32) {
     }
     if !state.session.is_active() {
         return ("Sleeping. Say “wake up” to start talking", MUTED);
+    }
+    if state.session.is_muted() {
+        return ("Muted. Say “unmute” to go on talking", ERROR);
     }
     (
         "Listening. Just talk, and say “sleep” when you are done",
@@ -406,7 +436,7 @@ fn permissions(ui: &mut Ui, state: &mut State) {
     let access = ui
         .add_enabled(
             supported,
-            switch_button("Full access", *full_access && supported).min_size(SIZE.into()),
+            switch_button(button_text("Full access"), *full_access && supported).min_size(SIZE.into()),
         )
         .on_hover_text(
             "Give Claude or Grok the web, your MCP servers, files, commands, and instructions, as in \
@@ -417,7 +447,7 @@ fn permissions(ui: &mut Ui, state: &mut State) {
         *full_access = !*full_access;
     }
     let mouse = ui
-        .add(switch_button("Control computer", *control).min_size(SIZE.into()))
+        .add(switch_button(button_text("Control computer"), *control).min_size(SIZE.into()))
         .on_hover_text("Let the AI use your mouse and keyboard when you ask it to do something");
     if mouse.clicked() {
         *control = !*control;

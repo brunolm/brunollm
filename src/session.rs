@@ -7,21 +7,27 @@ pub enum Action {
     Stop,
     Sleep,
     Wake,
+    Mute(bool),
     Transcribe(bool),
     ClearTranscript,
     Watch(bool),
     Focus(bool),
 }
 
-/// Decides what each utterance means given whether the assistant is awake.
+/// Decides what each utterance means given whether the assistant is awake and the user is muted.
 pub struct Session {
     active: bool,
+    /// Only ever set while awake.
+    muted: bool,
 }
 
 impl Session {
     /// Starts asleep, because everything said while awake is sent to an AI provider.
     pub fn new() -> Self {
-        Self { active: false }
+        Self {
+            active: false,
+            muted: false,
+        }
     }
 
     pub fn is_active(&self) -> bool {
@@ -30,6 +36,21 @@ impl Session {
 
     pub fn set_active(&mut self, active: bool) {
         self.active = active;
+        self.muted = false;
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    /// Ignores the user until unmuted, without ending an answer as sleeping does.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted && self.active;
+    }
+
+    /// Whether what the user says gets a response.
+    pub fn is_attentive(&self) -> bool {
+        self.active && !self.muted
     }
 
     /// Returns what the app should do about this utterance, if anything.
@@ -45,7 +66,14 @@ impl Session {
                 _ => None,
             };
         }
+        if self.muted && command != Some(Command::Mute(false)) {
+            return None;
+        }
         match command {
+            Some(Command::Mute(on)) => {
+                self.muted = on;
+                Some(Action::Mute(on))
+            }
             Some(Command::Sleep) => {
                 self.active = false;
                 Some(Action::Sleep)
@@ -94,5 +122,32 @@ mod tests {
 
         assert_eq!(session.hear("Sleep."), Some(Action::Sleep));
         assert_eq!(session.hear("Tell me more."), None);
+    }
+
+    #[test]
+    fn muted_it_only_obeys_unmute() {
+        let mut session = Session::new();
+        assert_eq!(session.hear("Mute"), None);
+        session.set_active(true);
+        assert_eq!(session.hear("Mute."), Some(Action::Mute(true)));
+        for said in ["What day is it?", "Stop", "Sleep", "Reset", "Focus"] {
+            assert_eq!(session.hear(said), None, "{said}");
+        }
+        assert!(session.is_active() && !session.is_attentive());
+
+        assert_eq!(session.hear("Unmute."), Some(Action::Mute(false)));
+        assert!(session.is_attentive());
+    }
+
+    #[test]
+    fn waking_up_never_starts_muted() {
+        let mut session = Session::new();
+        session.set_muted(true);
+        assert!(!session.is_muted());
+        session.set_active(true);
+        session.set_muted(true);
+        session.set_active(false);
+        session.set_active(true);
+        assert!(session.is_attentive());
     }
 }
