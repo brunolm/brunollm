@@ -71,7 +71,8 @@ It covers sound from every program except BrunoLLM itself, in English.
 Turn on the "Screen" switch, then ask things like "What does this error mean?" or "What just happened in the
 video?" The app looks at every monitor twice a second and keeps a picture whenever something changed, for 60
 seconds. Older ones are dropped. They are kept in memory, not on disk, and are gone when you turn it off.
-The Folder button opens `%LOCALAPPDATA%\BrunoLLM\pictures`, which has pictures only while ChatGPT is answering.
+ChatGPT can only read files, so its pictures are in `%LOCALAPPDATA%\BrunoLLM\pictures` while it answers, and deleted
+right after. The Folder button, shown only while ChatGPT is selected, opens that folder.
 Screenshots taken with "Control computer" are separate: screenshot-mcp keeps them in `%TEMP%\screenshot-mcp`, and
 deletes those older than six hours when it starts.
 

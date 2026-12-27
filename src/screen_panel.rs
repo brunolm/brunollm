@@ -9,13 +9,17 @@ use crate::screen::Recording;
 use crate::theme::{ERROR, MUTED};
 use crate::toggle::titled_toggle;
 
-pub fn show(ui: &mut Ui, recording: &mut Recording, included: &mut usize) {
+pub fn show(ui: &mut Ui, recording: &mut Recording, included: &mut usize, saves_pictures: bool) {
     titled_toggle(
         ui,
         "Screen",
         &mut recording.enabled,
         "See your screens, so that you can ask about them",
-        folder_button,
+        |ui| {
+            if saves_pictures {
+                folder_button(ui);
+            }
+        },
     );
     if let Some(error) = &recording.error {
         ui.label(RichText::new(error).size(12.0).color(ERROR));
@@ -46,8 +50,8 @@ fn folder_button(ui: &mut Ui) {
     let button = ui
         .add(Button::new(RichText::new("Folder").size(12.0)))
         .on_hover_text(
-            "Open the folder for pictures on disk. It should be empty: pictures stay in memory, except \
-             while ChatGPT is answering, because it can only read files.",
+            "Open the folder where pictures are saved while this AI answers. They are deleted right \
+             after, so it is usually empty.",
         );
     if button.clicked() {
         let _ = open_folder();
@@ -69,5 +73,31 @@ fn coverage(recording: &Recording, included: usize) -> String {
         0.0 => "Only how it looks now".to_owned(),
         1.0 => "Last second".to_owned(),
         seconds => format!("Last {seconds} seconds"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Context, RawInput, Shape};
+
+    use super::*;
+    use crate::settings::Provider;
+
+    #[test]
+    fn the_folder_button_follows_the_selected_ai() {
+        let ctx = Context::default();
+        crate::theme::apply(&ctx);
+        let has_button = |provider: Provider| {
+            let output = ctx.run_ui(RawInput::default(), |ui| {
+                let saves_pictures = provider.saves_pictures();
+                show(ui, &mut Recording::default(), &mut 0, saves_pictures);
+            });
+            output.shapes.iter().any(
+                |clipped| matches!(&clipped.shape, Shape::Text(text) if text.galley.text() == "Folder"),
+            )
+        };
+        assert!(!has_button(Provider::Claude));
+        assert!(has_button(Provider::ChatGpt));
+        assert!(!has_button(Provider::Grok));
     }
 }

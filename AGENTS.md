@@ -67,7 +67,8 @@ computer audio → computer ─────┘                                  
   until each app is back to normal. Captured audio gets quieter along with the app; `Focus::compensate` undoes that.
 - **Control is not saved and has no voice command to turn it on**, because a video could say it.
 - **Pictures stay in memory:** saving two a second per monitor would write many gigabytes a day. Only Codex
-  needs files, which `PictureFiles` puts in `pictures_folder` and deletes.
+  needs files, which `PictureFiles` puts in `pictures_folder` and deletes. `Provider::saves_pictures` says so, and
+  decides whether the Folder button is shown.
 - **Grok saves every session:** `Dialog` deletes it afterwards. Keep that, or its history fills with pictures.
 - **Grok ignores `--tools ""`:** it then has all its tools. `--deny "*"` is what blocks them. Run the live
   tests after changing the arguments of any provider.

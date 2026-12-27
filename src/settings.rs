@@ -35,6 +35,15 @@ impl Provider {
             Self::Grok => &GROK_MODELS,
         }
     }
+
+    /// Whether pictures of the screen are saved in the pictures folder while it answers, instead of only
+    /// being kept in memory.
+    pub fn saves_pictures(self) -> bool {
+        match self {
+            Self::ChatGpt => true,
+            Self::Claude | Self::Grok => false,
+        }
+    }
 }
 
 pub struct Model {

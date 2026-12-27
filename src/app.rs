@@ -152,7 +152,9 @@ impl eframe::App for App {
                     }
                     ui.add_space(18.0);
                     let mut recording = self.screen.recording();
-                    screen_panel::show(ui, &mut recording, &mut state.settings.screen_pictures);
+                    let saves_pictures = state.settings.provider.saves_pictures();
+                    let included = &mut state.settings.screen_pictures;
+                    screen_panel::show(ui, &mut recording, included, saves_pictures);
                     drop(recording);
                     ui.add_space(24.0);
                     let mut captions = self.computer.captions();
