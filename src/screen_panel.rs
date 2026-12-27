@@ -1,5 +1,10 @@
-use eframe::egui::{RichText, Slider, SliderClamping, Ui};
+use std::fs;
+use std::process::Command;
 
+use anyhow::Result;
+use eframe::egui::{Button, RichText, Slider, SliderClamping, Ui};
+
+use crate::process::{pictures_folder, spawn_detached};
 use crate::screen::Recording;
 use crate::theme::{ERROR, MUTED};
 use crate::toggle::titled_toggle;
@@ -10,6 +15,7 @@ pub fn show(ui: &mut Ui, recording: &mut Recording, included: &mut usize) {
         "Screen",
         &mut recording.enabled,
         "See your screens, so that you can ask about them",
+        folder_button,
     );
     if let Some(error) = &recording.error {
         ui.label(RichText::new(error).size(12.0).color(ERROR));
@@ -34,6 +40,25 @@ pub fn show(ui: &mut Ui, recording: &mut Recording, included: &mut usize) {
             .color(MUTED),
     )
     .on_hover_text("Fewer seconds when several screens change at once, more when little changes");
+}
+
+fn folder_button(ui: &mut Ui) {
+    let button = ui
+        .add(Button::new(RichText::new("Folder").size(12.0)))
+        .on_hover_text(
+            "Open the folder for pictures on disk. It should be empty: pictures stay in memory, except \
+             while ChatGPT is answering, because it can only read files.",
+        );
+    if button.clicked() {
+        let _ = open_folder();
+    }
+}
+
+fn open_folder() -> Result<()> {
+    let folder = pictures_folder()?;
+    fs::create_dir_all(&folder)?;
+    spawn_detached(Command::new("explorer").arg(folder))?;
+    Ok(())
 }
 
 fn coverage(recording: &Recording, included: usize) -> String {

@@ -17,6 +17,7 @@ pub fn show(ui: &mut Ui, captions: &mut Captions, included: &mut usize) {
         "Computer audio",
         &mut captions.enabled,
         "Transcribe what the computer plays, such as a video",
+        |_| {},
     );
     let sent = captions.lines.len() - captions.context_start(*included);
     status(ui, captions, sent);

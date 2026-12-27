@@ -67,7 +67,7 @@ computer audio → computer ─────┘                                  
   until each app is back to normal. Captured audio gets quieter along with the app; `Focus::compensate` undoes that.
 - **Control is not saved and has no voice command to turn it on**, because a video could say it.
 - **Pictures stay in memory:** saving two a second per monitor would write many gigabytes a day. Only Codex
-  needs files, which `PictureFiles` deletes.
+  needs files, which `PictureFiles` puts in `pictures_folder` and deletes.
 - **Grok saves every session:** `Dialog` deletes it afterwards. Keep that, or its history fills with pictures.
 - **Grok ignores `--tools ""`:** it then has all its tools. `--deny "*"` is what blocks them. Run the live
   tests after changing the arguments of any provider.
@@ -106,6 +106,7 @@ conversation. The app starts asleep, so begin with a recording of "wake up".
   `session.rs`, `Assistant::hear`, then `help.rs` and `README.md`. Test a question with the same words.
 - **Model or effort level:** the lists in `settings.rs`.
 - **Voice:** a `.wav` and a `.txt` with its exact words in `voices\`, or in a folder there to put it in a category.
+  A number at the start of the folder's name only sets its place in the menu.
   No code changes. Credit the source in `README.md`.
 - **Another AI:** a file in `ai\` that builds the command and parses its output, and a `Provider`.
 - **Personality or answer length:** `instructions` in `ai.rs`. Answers are spoken, so keep asking for short

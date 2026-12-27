@@ -14,7 +14,7 @@ use crate::conversation::{Conversation, Exchange, Progress};
 use crate::copy_button::copy_button;
 use crate::focus::Focus;
 use crate::help;
-use crate::icon_button::icon_button;
+use crate::icon_button::{Icon, icon_button};
 use crate::listener;
 use crate::process::data_folder;
 use crate::screen::Screen;
@@ -322,8 +322,11 @@ fn settings_row(ui: &mut Ui, settings: &mut Settings, error: Option<&str>) {
         ROW_HEIGHT,
         [
             &mut |ui| picker(ui, "AI", 110.0, &mut provider, &providers),
-            &mut |ui| picker(ui, "Model", 230.0, &mut choice.model, &models),
-            &mut |ui| picker(ui, "Effort", 130.0, &mut choice.effort, &efforts),
+            &mut |ui| {
+                picker(ui, "Model", 230.0, &mut choice.model, &models);
+                ui.add_space(12.0);
+                picker(ui, "Effort", 130.0, &mut choice.effort, &efforts);
+            },
             &mut |ui| speed_slider(ui, &mut speed),
         ],
     );
@@ -424,10 +427,10 @@ fn permissions(ui: &mut Ui, state: &mut State) {
 fn floating_buttons(ui: &mut Ui, panel_open: &mut bool, help_open: &mut bool) {
     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.y = 12.0;
-        if icon_button(ui, "?", *help_open, "Voice commands").clicked() {
+        if icon_button(ui, Icon::Question, *help_open, "Voice commands").clicked() {
             *help_open = !*help_open;
         }
-        if icon_button(ui, "👁", *panel_open, "What it can do, see, and hear").clicked() {
+        if icon_button(ui, Icon::Gear, *panel_open, "What it can do, see, and hear").clicked() {
             *panel_open = !*panel_open;
         }
     });

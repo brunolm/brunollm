@@ -40,6 +40,11 @@ pub fn data_folder() -> Result<PathBuf> {
     Ok(PathBuf::from(folder).join("BrunoLLM"))
 }
 
+/// Where pictures are while a program that cannot be sent them directly reads them.
+pub fn pictures_folder() -> Result<PathBuf> {
+    Ok(data_folder()?.join("pictures"))
+}
+
 /// Starts a program that may outlive the app.
 pub fn spawn_detached(command: &mut Command) -> io::Result<()> {
     hide_console(command);

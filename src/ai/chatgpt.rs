@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::{Call, Event, Request};
 use crate::control::{INPUT, RESUME_TOOL, SERVERS, Server};
+use crate::process::pictures_folder;
 use crate::screen::Shot;
 
 /// Everything that lets Codex act or that slows down its start. A read-only sandbox alone would still
@@ -97,12 +98,12 @@ impl PictureFiles {
     fn write(screen: &[Shot]) -> Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!(
-            "brunollm-{}-{}",
+            "{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         let mut pictures = Self {
-            folder: std::env::temp_dir().join(name),
+            folder: pictures_folder()?.join(name),
             files: Vec::new(),
         };
         if screen.is_empty() {

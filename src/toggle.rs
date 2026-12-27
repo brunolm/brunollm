@@ -5,10 +5,17 @@ use eframe::egui::{
 
 use crate::theme::{ACCENT, BORDER, heading};
 
-/// A section's title with a switch beside it, which `effect` explains.
-pub fn titled_toggle(ui: &mut Ui, title: &str, on: &mut bool, effect: &str) {
+/// A section's title with a switch beside it, which `effect` explains. `extra` goes right after the title.
+pub fn titled_toggle(
+    ui: &mut Ui,
+    title: &str,
+    on: &mut bool,
+    effect: &str,
+    extra: impl FnOnce(&mut Ui),
+) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| heading(ui, title));
+        extra(ui);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let switch = toggle(ui, *on, title, ACCENT, BORDER).on_hover_text(effect);
             if switch.clicked() {

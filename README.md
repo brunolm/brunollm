@@ -59,7 +59,7 @@ next time it opens. An app that was closed while turned down is turned back up w
 Turn on the switch in the "Computer audio" panel. Whatever the computer plays is transcribed there, usually a
 few seconds behind, and sent along with your questions: "What did they just say about the price?" Turning it
 off stops both. Clear empties the transcript. It is never saved to disk, but answers about it are part of the
-conversation. The eye button hides the panel.
+conversation. The gear button hides the panel.
 
 "Include last" sets how many of the latest lines (0 to 500) are sent with each question, and a dot marks those
 lines. More than 40,000 characters, about 45 minutes of talking, are never sent.
@@ -71,6 +71,9 @@ It covers sound from every program except BrunoLLM itself, in English.
 Turn on the "Screen" switch, then ask things like "What does this error mean?" or "What just happened in the
 video?" The app looks at every monitor twice a second and keeps a picture whenever something changed, for 60
 seconds. Older ones are dropped. They are kept in memory, not on disk, and are gone when you turn it off.
+The Folder button opens `%LOCALAPPDATA%\BrunoLLM\pictures`, which has pictures only while ChatGPT is answering.
+Screenshots taken with "Control computer" are separate: screenshot-mcp keeps them in `%TEMP%\screenshot-mcp`, and
+deletes those older than six hours when it starts.
 
 Each question is sent with how every monitor looks now, plus the latest earlier pictures, all with their
 times. The slider sets how many, up to all that are kept (180 at most), and the text below it says how far
@@ -144,16 +147,19 @@ Answers are read aloud by Qwen3-TTS, which copies a voice from a short recording
 | TEIS | Shadow | Japanese |
 | TEIS | Shadow Deep | Japanese |
 | TEIS | Zeta | Japanese |
-| Other | Duke Nukem | English |
-| Other | Forsen | English |
-| Other | Maya | English |
+| English | Acheron | English |
+| English | Maya | English |
+| English | Megan | English |
+| Memes | Duke Nukem | English |
+| Memes | Forsen | English |
 
 TEIS is *The Eminence in Shadow*. Answers are always spoken in English, and every voice can do that, but the ones
 recorded in another language might not sound as good.
 
 To add a voice, put about 10 seconds of clear speech in `voices\Alex.wav`
 and exactly what is said in it in `voices\Alex.txt`, then restart. Folders inside `voices` are categories in
-the Voice menu, and each voice adds about a second to loading. Only clone voices you have permission to use.
+the Voice menu, sorted by name, and a number in front, as in `1 TEIS`, sets the order without being shown. Each
+voice adds about a second to loading. Only clone voices you have permission to use.
 
 "Voice speed" sets how fast they talk, from half to double, without changing the pitch. Well above normal
 speed, sentences start a little later, because speech is made only slightly faster than it is spoken.
@@ -171,6 +177,13 @@ The Inter and Poppins fonts are licensed under the SIL Open Font License; the li
 `assets/fonts`. The voice Maya is speaker p300 of the [VCTK
 corpus](https://datashare.ed.ac.uk/handle/10283/3443) by CSTR, University of Edinburgh, as cleaned up and
 published by [Kyutai](https://huggingface.co/kyutai/tts-voices), licensed under [CC BY
-4.0](https://creativecommons.org/licenses/by/4.0/), and shortened. The other recordings in `voices` belong to
+4.0](https://creativecommons.org/licenses/by/4.0/), and shortened.
+
+The voice Megan is speaker p035 of the [EARS dataset](https://github.com/facebookresearch/ears_dataset) by Meta, also
+from Kyutai's collection and shortened, licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/),
+which does not allow commercial use. The name is made up.
+
+The other recordings in `voices` belong to
 their respective owners, who are not affiliated with this project and have not endorsed it. Those in
-`voices\TEIS` are characters from *The Eminence in Shadow*, and are not covered by any license given here.
+`voices\1 TEIS` are characters from *The Eminence in Shadow*, and Acheron is a character from *Honkai: Star Rail* by
+HoYoverse. They are not covered by any license given here.

@@ -15,7 +15,8 @@ pub struct Sample {
 }
 
 /// Lists the recordings that have a transcript next to them, by category and name. Each folder within the
-/// voices folder is a category, and recordings outside of one come last.
+/// voices folder is a category, and recordings outside of one come last. A number at the start of a folder's
+/// name only sets its place.
 pub fn installed() -> Vec<Sample> {
     find_nearby(FOLDER)
         .map(|folder| samples_in(&folder))
@@ -27,10 +28,16 @@ fn samples_in(folder: &Path) -> Vec<Sample> {
     categories.sort();
     let mut samples: Vec<Sample> = categories
         .iter()
-        .flat_map(|category| recordings(category, &name_of(category)))
+        .flat_map(|category| recordings(category, &category_name(category)))
         .collect();
     samples.extend(recordings(folder, UNCATEGORIZED));
     samples
+}
+
+fn category_name(folder: &Path) -> String {
+    let name = name_of(folder);
+    let unnumbered = name.trim_start_matches(|c: char| c.is_ascii_digit());
+    unnumbered.strip_prefix(' ').unwrap_or(&name).to_owned()
 }
 
 fn recordings(folder: &Path, category: &str) -> Vec<Sample> {
@@ -64,8 +71,17 @@ mod tests {
     #[test]
     fn folders_are_categories_and_the_rest_comes_last() {
         let folder = std::env::temp_dir().join(format!("brunollm-voices-{}", std::process::id()));
-        fs::create_dir_all(folder.join("Zoo")).unwrap();
-        for name in ["Bob", "Al", "Zoo/Cat", "Zoo/Ape"] {
+        for category in ["1 Zoo", "2 Farm", "90s"] {
+            fs::create_dir_all(folder.join(category)).unwrap();
+        }
+        for name in [
+            "Bob",
+            "Al",
+            "1 Zoo/Cat",
+            "1 Zoo/Ape",
+            "2 Farm/Cow",
+            "90s/Disc",
+        ] {
             fs::write(folder.join(format!("{name}.wav")), "").unwrap();
             fs::write(folder.join(format!("{name}.txt")), "").unwrap();
         }
@@ -81,6 +97,8 @@ mod tests {
             [
                 ("Zoo", "Ape"),
                 ("Zoo", "Cat"),
+                ("Farm", "Cow"),
+                ("90s", "Disc"),
                 ("Other", "Al"),
                 ("Other", "Bob")
             ]
