@@ -131,7 +131,27 @@ same size, and maximized if it was.
 
 ## Voices
 
-Answers are read aloud by Qwen3-TTS. To add a voice, put about 10 seconds of clear speech in `voices\Alex.wav`
+Answers are read aloud by Qwen3-TTS, which copies a voice from a short recording. These are included:
+
+| Category | Voice | Recorded in |
+| --- | --- | --- |
+| TEIS | Alpha | Japanese |
+| TEIS | Beta | Japanese |
+| TEIS | Delta | Japanese |
+| TEIS | Epsilon | Japanese |
+| TEIS | Eta | Japanese |
+| TEIS | Gamma | Japanese |
+| TEIS | Shadow | Japanese |
+| TEIS | Shadow Deep | Japanese |
+| TEIS | Zeta | Japanese |
+| Other | Duke Nukem | English |
+| Other | Forsen | English |
+| Other | Maya | English |
+
+TEIS is *The Eminence in Shadow*. Answers are always spoken in English, and every voice can do that, but the ones
+recorded in another language might not sound as good.
+
+To add a voice, put about 10 seconds of clear speech in `voices\Alex.wav`
 and exactly what is said in it in `voices\Alex.txt`, then restart. Folders inside `voices` are categories in
 the Voice menu, and each voice adds about a second to loading. Only clone voices you have permission to use.
 
