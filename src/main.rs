@@ -8,6 +8,7 @@ mod audio;
 mod background;
 mod cancellation;
 mod caption_panel;
+mod closeups;
 mod command;
 mod computer;
 mod computer_audio;

@@ -294,6 +294,7 @@ impl Assistant {
 
         let assistant = Arc::clone(self);
         thread::spawn(move || {
+            let request = request.with_closeups();
             let mut sentences = Sentences::default();
             let result = ai::ask(&request, &cancellation, |text| {
                 assistant.update(|state| state.conversation.append(id, text));

@@ -16,8 +16,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::BOOL;
 
 pub struct Monitor {
-    area: RECT,
+    pub area: Area,
     pub is_main: bool,
+}
+
+/// Where a monitor is, in pixels of the whole desktop. Left of or above the main monitor is negative.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 /// Pixels as blue, green, red, and an unused byte, from the top left.
@@ -42,7 +51,7 @@ pub fn monitors() -> Vec<Monitor> {
 /// longer side.
 pub fn capture(monitor: &Monitor, max_edge: i32) -> Result<Picture> {
     let area = monitor.area;
-    let (full_width, full_height) = (area.right - area.left, area.bottom - area.top);
+    let (full_width, full_height) = (area.width, area.height);
     let scale = f64::from(max_edge) / f64::from(full_width.max(full_height));
     let scale = scale.min(1.0);
     let width = (f64::from(full_width) * scale) as i32;
@@ -106,8 +115,14 @@ unsafe extern "system" fn add_monitor(
         ..Default::default()
     };
     if unsafe { GetMonitorInfoW(handle, &mut info) }.as_bool() {
+        let area = info.rcMonitor;
         monitors.push(Monitor {
-            area: info.rcMonitor,
+            area: Area {
+                left: area.left,
+                top: area.top,
+                width: area.right - area.left,
+                height: area.bottom - area.top,
+            },
             is_main: info.dwFlags & MONITORINFOF_PRIMARY != 0,
         });
     }
@@ -115,7 +130,7 @@ unsafe extern "system" fn add_monitor(
 }
 
 /// Windows leaves the pointer out of pictures of the screen.
-fn draw_pointer(canvas: &Canvas, area: RECT) {
+fn draw_pointer(canvas: &Canvas, area: Area) {
     let mut pointer = CURSORINFO {
         cbSize: size_of::<CURSORINFO>() as u32,
         ..Default::default()

@@ -100,6 +100,10 @@ Turn on "Control computer" and ask for something: "Open Notepad and type hello."
 then uses the mouse and keyboard. Turn it on only when you need it: while it is on, anything the microphone
 hears could be taken as a request. It is always off when the app starts.
 
+With the Screen switch on too, Grok gets every monitor at full size, cut into pieces, and clicks straight from those.
+It takes screenshots only to check the result. It does not get the earlier pictures then, so to ask Grok what just
+happened on your screen, turn control off. The other AIs always take a screenshot before the first click.
+
 To stop it, touch the mouse or press a key while it is working, say "stop", press Stop, or turn the switch
 off. After a touch, it works again from your next request.
 
@@ -109,7 +113,8 @@ program you can.
 
 This needs [input-mcp](https://github.com/brunolm/input-mcp) on port 47805 and
 [screenshot-mcp](https://github.com/brunolm/screenshot-mcp) on port 47806. For Grok, they must also be set up
-in Claude Code as `input` and `screenshot`. Programs that run as administrator ignore the input.
+in Claude Code as `input` and `screenshot`. Grok can then also reach your other MCP servers from Claude Code, if
+`permission_mode` in your Grok settings is `always-approve`. Programs that run as administrator ignore the input.
 
 ## Choosing an AI
 

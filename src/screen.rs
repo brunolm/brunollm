@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Local};
 use jpeg_encoder::{ColorType, Encoder};
 
-use crate::screen_capture::{Monitor, Picture, capture, monitors};
+use crate::screen_capture::{Area, Monitor, Picture, capture, monitors};
 
 const KEPT_FOR: Duration = Duration::from_secs(60);
 const INTERVAL: Duration = Duration::from_millis(500);
@@ -18,11 +18,12 @@ const MAX_KEPT: usize = 180;
 /// Claude refuses larger pictures when a question has more than 20.
 const MAX_EDGE: i32 = 2000;
 
-/// A picture of one monitor, ready to send.
+/// A picture of a monitor or a part of one, ready to send.
 #[derive(Clone)]
 pub struct Shot {
-    /// Which monitor it shows, such as "screen 1 of 3 from the left".
+    /// What it shows, such as "screen 1 of 3 from the left".
     pub screen: Arc<str>,
+    pub area: Area,
     pub at: DateTime<Local>,
     /// Whether the monitor still looks like this.
     pub is_current: bool,
@@ -95,7 +96,14 @@ impl Recording {
         self.earlier[skipped].until.elapsed().min(KEPT_FOR)
     }
 
-    fn add(&mut self, index: usize, name: &str, picture: &Picture, now: Instant) -> Result<()> {
+    fn add(
+        &mut self,
+        index: usize,
+        name: &str,
+        area: Area,
+        picture: &Picture,
+        now: Instant,
+    ) -> Result<()> {
         let half = halve(picture);
         let fingerprint = fingerprint(&half);
         let previous = self.current.get(index);
@@ -106,6 +114,7 @@ impl Recording {
         let current = Current {
             shot: Shot {
                 screen: name.into(),
+                area,
                 at: Local::now(),
                 is_current: true,
                 jpeg: encode(picture)?,
@@ -178,7 +187,7 @@ impl Screen {
             let mut recording = self.recording();
             // It may have been turned off while the picture was taken.
             if recording.enabled {
-                recording.add(index, &name, &picture, Instant::now())?;
+                recording.add(index, &name, monitor.area, &picture, Instant::now())?;
             }
         }
         let mut recording = self.recording();
@@ -209,7 +218,7 @@ fn record(screen: &Weak<Screen>) {
     }
 }
 
-fn name(index: usize, monitor: &Monitor, count: usize) -> String {
+pub fn name(index: usize, monitor: &Monitor, count: usize) -> String {
     let main = if monitor.is_main {
         ", the main one"
     } else {
@@ -276,7 +285,7 @@ fn looks_same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= TOLERANCE)
 }
 
-fn encode(picture: &Picture) -> Result<Arc<[u8]>> {
+pub fn encode(picture: &Picture) -> Result<Arc<[u8]>> {
     const QUALITY: u8 = 75;
     let mut jpeg = Vec::new();
     Encoder::new(&mut jpeg, QUALITY)
@@ -293,6 +302,13 @@ fn encode(picture: &Picture) -> Result<Arc<[u8]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const AREA: Area = Area {
+        left: 0,
+        top: 0,
+        width: 128,
+        height: 72,
+    };
 
     fn picture(brightness: u8) -> Picture {
         Picture {
@@ -319,7 +335,7 @@ mod tests {
         for step in 0..150 {
             let brightness = if step % 2 == 0 { 0 } else { 200 };
             recording
-                .add(0, "left", &picture(brightness), Instant::now())
+                .add(0, "left", AREA, &picture(brightness), Instant::now())
                 .unwrap();
         }
         assert_eq!(recording.pick(usize::MAX).len(), recording.max_kept());
@@ -336,7 +352,7 @@ mod tests {
         let at = |seconds| start + Duration::from_secs(seconds);
         for (second, brightness) in [(0, 10), (1, 10), (2, 200), (3, 200), (20, 90)] {
             recording
-                .add(0, "left", &picture(brightness), at(second))
+                .add(0, "left", AREA, &picture(brightness), at(second))
                 .unwrap();
         }
         assert_eq!(recording.pick(10).len(), 3);
@@ -355,11 +371,11 @@ mod tests {
             ..Recording::default()
         };
         let now = Instant::now();
-        recording.add(0, "left", &picture(0), now).unwrap();
+        recording.add(0, "left", AREA, &picture(0), now).unwrap();
         for step in 1..=20 {
             let later = now + Duration::from_secs(step);
             recording
-                .add(1, "right", &picture(step as u8 * 10), later)
+                .add(1, "right", AREA, &picture(step as u8 * 10), later)
                 .unwrap();
         }
         assert_eq!(
@@ -398,7 +414,9 @@ mod tests {
         recording.enabled = true;
         for step in 0..20_u8 {
             let at = Instant::now() - Duration::from_secs(20 - u64::from(step));
-            recording.add(0, "left", &picture(step * 10), at).unwrap();
+            recording
+                .add(0, "left", AREA, &picture(step * 10), at)
+                .unwrap();
         }
         assert_eq!(seconds(&recording, 1), 0);
         assert_eq!(seconds(&recording, 6), 6);

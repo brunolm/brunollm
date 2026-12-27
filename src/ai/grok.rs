@@ -2,9 +2,11 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
-use super::{Call, Event, Request, to_base64};
+use super::{Call, Event, Request, aims_with_pictures, to_base64};
 use crate::control::{INPUT, RESUME_TOOL, SERVERS};
 use crate::process::spawn_detached;
+use crate::screen::Shot;
+use crate::screen_capture::Area;
 
 /// Makes Grok load the servers set up for Claude Code.
 const CLAUDE_SERVERS: &str = "GROK_CLAUDE_MCPS_ENABLED";
@@ -82,7 +84,8 @@ pub fn call(request: &Request, prompt: &str) -> Call {
 }
 
 /// Grok ignores servers passed to a session, so it uses the ones that Claude Code has under the same names.
-/// It refuses the tools of all other servers, because nothing allows them.
+/// The other servers are loaded along with them, and may be used if the user's own Grok settings approve
+/// everything.
 ///
 /// A deny rule beats every allow rule, so everything else has to be denied by name.
 fn allow_control(command: &mut Command) {
@@ -110,15 +113,34 @@ fn allow_control(command: &mut Command) {
 }
 
 fn content(request: &Request, prompt: &str) -> Value {
-    let mut content: Vec<Value> = request
-        .screen
-        .iter()
-        .map(|shot| {
-            json!({ "type": "image", "mimeType": "image/jpeg", "data": to_base64(&shot.jpeg) })
-        })
-        .collect();
+    let aims = aims_with_pictures(request);
+    let mut content = Vec::new();
+    for shot in &request.screen {
+        // Far from its picture, this gets mixed up with that of another monitor.
+        if aims && shot.is_current {
+            content.push(json!({ "type": "text", "text": place(shot) }));
+        }
+        content.push(
+            json!({ "type": "image", "mimeType": "image/jpeg", "data": to_base64(&shot.jpeg) }),
+        );
+    }
     content.push(json!({ "type": "text", "text": prompt }));
     content.into()
+}
+
+/// Uses fractions, because Grok finds those more exactly than pixels of a picture that was shrunk.
+fn place(shot: &Shot) -> String {
+    let Area {
+        left,
+        top,
+        width,
+        height,
+    } = shot.area;
+    format!(
+        "The next picture shows {} now. A point that is a fraction u across it from its left edge and v \
+         down it from its top edge (0 to 1) is at desktop x = {left} + {width} * u, y = {top} + {height} * v.",
+        shot.screen
+    )
 }
 
 fn call_method(id: u64, method: &str, params: Value) -> String {
@@ -196,12 +218,52 @@ fn hear_method(method: &str, message: &Value) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::{Choice, Provider};
 
     fn dialog() -> Dialog {
         Dialog {
             content: json!([{ "type": "text", "text": "Why?" }]),
             session: None,
         }
+    }
+
+    #[test]
+    fn says_where_current_pictures_are_right_before_them() {
+        let shot = |is_current| Shot {
+            screen: "screen 1 of 2 from the left".into(),
+            area: Area {
+                left: -3840,
+                top: 0,
+                width: 3840,
+                height: 2160,
+            },
+            at: chrono::Local::now(),
+            is_current,
+            jpeg: Vec::new().into(),
+        };
+        let mut request = Request {
+            question: String::new(),
+            conversation: String::new(),
+            computer_audio: String::new(),
+            screen: vec![shot(false), shot(true)],
+            control: true,
+            full_access: false,
+            provider: Provider::Grok,
+            choice: Choice::default_for(Provider::Grok),
+        };
+        let types = |request: &Request| -> Vec<String> {
+            let content = content(request, "Click it.");
+            let blocks = content.as_array().unwrap().iter();
+            blocks
+                .map(|block| block["type"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(types(&request), ["image", "text", "image", "text"]);
+        let place = content(&request, "")[1]["text"].to_string();
+        assert!(place.contains("x = -3840 + 3840 * u, y = 0 + 2160 * v"));
+
+        request.control = false;
+        assert_eq!(types(&request), ["image", "image", "text"]);
     }
 
     #[test]

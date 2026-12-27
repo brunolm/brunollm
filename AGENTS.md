@@ -31,6 +31,7 @@ computer audio → computer ─────┘                                  
 | `listener.rs`, `audio.rs`, `history.rs` | Microphone and utterances |
 | `computer.rs`, `computer_audio.rs`, `timeline.rs`, `caption_panel.rs` | Computer audio, its transcript, and its panel |
 | `screen.rs`, `screen_capture.rs`, `screen_panel.rs` | The last 60 seconds of the monitors, and their panel |
+| `closeups.rs` | Full-size pieces of every monitor, for Grok to click at |
 | `focus.rs`, `app_volumes.rs` | Turning other apps down and back up |
 | `speech.rs`, `whisper.rs` | Voice detection, and a private local whisper.cpp server |
 | `transcript.rs`, `background.rs` | Dropping sounds that are not words, and recognizing the voice or a video |
@@ -66,6 +67,10 @@ computer audio → computer ─────┘                                  
 - **Windows remembers app volumes**, even for closed apps, so `focus.rs` keeps the original ones in `volumes.json`
   until each app is back to normal. Captured audio gets quieter along with the app; `Focus::compensate` undoes that.
 - **Control is not saved and has no voice command to turn it on**, because a video could say it.
+- **Only Grok aims with the attached pictures** (`aims_with_pictures`). It gets full-size pieces of every monitor
+  (`closeups.rs`) and no earlier pictures, and `grok.rs` puts each piece's place on the desktop right before it, as
+  fractions. In tests, larger or shrunk pictures, earlier pictures, pixels, or a list of places at the start all made
+  it miss far more often. ChatGPT, however, mixes up pieces, and does better with whole screenshots.
 - **Pictures stay in memory:** saving two a second per monitor would write many gigabytes a day. Only Codex
   needs files, which `PictureFiles` puts in `pictures_folder` and deletes. `Provider::saves_pictures` says so, and
   decides whether the Folder button is shown.
