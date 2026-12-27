@@ -100,9 +100,10 @@ Turn on "Control computer" and ask for something: "Open Notepad and type hello."
 then uses the mouse and keyboard. Turn it on only when you need it: while it is on, anything the microphone
 hears could be taken as a request. It is always off when the app starts.
 
-With the Screen switch on too, Grok gets every monitor at full size, cut into pieces, and clicks straight from those.
-It takes screenshots only to check the result. It does not get the earlier pictures then, so to ask Grok what just
-happened on your screen, turn control off. The other AIs always take a screenshot before the first click.
+Grok often clicks beside its target, so with the Screen switch on too, it asks Claude for the exact position before
+every click, through the `find_on_screen` tool of screenshot-mcp. That needs Claude Code, sends Claude a picture of
+your screen each time, and uses a little of your Claude plan. Without Claude, Grok judges the position itself. While it
+has control, Grok does not get the earlier pictures, so to ask it what just happened on your screen, turn control off.
 
 To stop it, touch the mouse or press a key while it is working, say "stop", press Stop, or turn the switch
 off. After a touch, it works again from your next request.

@@ -67,10 +67,11 @@ computer audio → computer ─────┘                                  
 - **Windows remembers app volumes**, even for closed apps, so `focus.rs` keeps the original ones in `volumes.json`
   until each app is back to normal. Captured audio gets quieter along with the app; `Focus::compensate` undoes that.
 - **Control is not saved and has no voice command to turn it on**, because a video could say it.
-- **Only Grok aims with the attached pictures** (`aims_with_pictures`). It gets full-size pieces of every monitor
-  (`closeups.rs`) and no earlier pictures, and `grok.rs` puts each piece's place on the desktop right before it, as
-  fractions. In tests, larger or shrunk pictures, earlier pictures, pixels, or a list of places at the start all made
-  it miss far more often. ChatGPT, however, mixes up pieces, and does better with whole screenshots.
+- **Grok lets Claude aim:** `AIM_WITH_PICTURES` tells it to call `find_on_screen` of screenshot-mcp, which has a small
+  Claude model find the target. Its own aim is only the fallback. For that, and to decide what to click, it gets
+  full-size pieces of every monitor (`closeups.rs`) and no earlier pictures, and `grok.rs` puts each piece's place on
+  the desktop right before it, as fractions. In tests, every other way made it miss more often. ChatGPT, however, mixes
+  up pieces, and does better with whole screenshots.
 - **Pictures stay in memory:** saving two a second per monitor would write many gigabytes a day. Only Codex
   needs files, which `PictureFiles` puts in `pictures_folder` and deletes. `Provider::saves_pictures` says so, and
   decides whether the Folder button is shown.

@@ -211,17 +211,15 @@ const AIM_WITH_SCREENSHOTS: &str = "Take a fresh screenshot before the first cli
      at their monitor or window. Convert with the line right before each screenshot, or if there is none, \
      with its bounds and sizes, never with attached pictures.";
 
-const AIM_WITH_PICTURES: &str = "Make the first click straight from the attached pictures marked now; \
-     you do not need a screenshot of your own for it. They show each monitor at full size, large ones in \
-     overlapping pieces. The input tools use pixels of the whole desktop, and the line right before each of \
-     these pictures says how to work those out from a place in it. Aim at the middle of the target. \
-     Judge the place by eye: you cannot open or measure picture files, so do not try, and click right \
-     away.\n\
-     After every step that changes the screen, the attached pictures are out of date: take a fresh \
-     screenshot with split set to true, check that it worked, and aim with that one from then on. Do the \
-     same when the target is not in the attached pictures. If a screenshot has no such line before it, add \
-     the same kind of fraction of the width and height of its bounds to their left and top. Never click at a \
-     place you only guess.";
+const AIM_WITH_PICTURES: &str = "Before every click, call find_on_screen of the screenshot server: \
+     describe the target so that nothing else on the screen fits, and name the monitor if you know it. It \
+     returns the exact x and y for the input tools, so click exactly there and never adjust them or work out \
+     a place yourself. The attached pictures marked now show each monitor at full size, large ones in \
+     overlapping pieces; use them to decide what to click. You cannot open picture files, so do not try.\n\
+     After every step that changes the screen, take a fresh screenshot and check that it worked.\n\
+     Only if find_on_screen is missing or keeps failing, work out the place by eye with the line right before \
+     each picture, or before each screenshot taken with split set to true, and aim at the middle of the \
+     target.";
 
 const CONTROL_LIMITS: &str = "Before anything that is hard to undo or that others will see, such as \
      sending, posting, buying, deleting, overwriting, installing, or changing security or account settings, \
