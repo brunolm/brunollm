@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::ai::{self, Request};
+use crate::ai::{self, Request, Update};
 use crate::background::Background;
 use crate::cancellation::Cancellation;
 use crate::command::{self, Command};
@@ -296,7 +296,14 @@ impl Assistant {
         thread::spawn(move || {
             let request = request.with_closeups();
             let mut sentences = Sentences::default();
-            let result = ai::ask(&request, &cancellation, |text| {
+            let result = ai::ask(&request, &cancellation, |update| {
+                let text = match update {
+                    Update::Text(text) => text,
+                    Update::Step(step) => {
+                        assistant.update(|state| state.conversation.add_step(id, step));
+                        return;
+                    }
+                };
                 assistant.update(|state| state.conversation.append(id, text));
                 for sentence in sentences.push(text) {
                     assistant.say(turn, &voice, sentence);

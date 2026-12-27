@@ -10,6 +10,7 @@ use super::{Call, Event, Request};
 use crate::control::{INPUT, RESUME_TOOL, SERVERS, Server};
 use crate::process::pictures_folder;
 use crate::screen::Shot;
+use crate::step;
 
 /// Everything that lets Codex act or that slows down its start. A read-only sandbox alone would still
 /// let it read files and run commands.
@@ -133,6 +134,11 @@ fn parse_event(line: &str) -> Option<Event> {
             let text = event["item"]["text"].as_str()?;
             Some(Event::Text(format!("{text}\n")))
         }
+        "item.started" if event["item"]["type"] == "mcp_tool_call" => {
+            let call = &event["item"];
+            let tool = format!("{}__{}", call["server"].as_str()?, call["tool"].as_str()?);
+            step::describe(&tool, &call["arguments"]).map(Event::Step)
+        }
         "turn.completed" => Some(Event::Finished(Ok(()))),
         "turn.failed" => {
             let message = event["error"]["message"].as_str();
@@ -159,6 +165,16 @@ mod tests {
         assert_eq!(
             parse_event(r#"{"type":"turn.completed","usage":{"input_tokens":1}}"#),
             Some(Event::Finished(Ok(())))
+        );
+    }
+
+    #[test]
+    fn reads_a_step() {
+        assert_eq!(
+            parse_event(
+                r#"{"type":"item.started","item":{"id":"item_0","type":"mcp_tool_call","server":"screenshot","tool":"capture_screen","arguments":{},"status":"in_progress"}}"#
+            ),
+            Some(Event::Step("Looking at the screen".into()))
         );
     }
 

@@ -22,7 +22,7 @@ cargo run --release
 
 The voice takes up to half a minute to load each time the app starts.
 
-**Before you say "wake up":** with Claude, "Full access" is on by default. Read [Full access](#full-access)
+**Before you say "wake up":** "Full access" is on by default for Claude and Grok. Read [Full access](#full-access)
 first, and turn it off if you only want answers.
 
 ## Voice commands
@@ -46,6 +46,9 @@ kept.
 
 If you pause and then go on before the answer starts, both parts become one question. You can also talk over
 an answer to ask something else. Headphones make this, and watching videos, more reliable.
+
+When an answer takes a while, the window shows for how long the AI has been working and its latest steps, such as
+"Searching the web for …" or "Reading python.org". Afterwards, click "5 steps in 1:12" below the answer to see them all.
 
 ## Focus
 
@@ -90,8 +93,11 @@ MCP servers, skills, files, and commands, under the permissions in your Claude C
 answer a permission prompt, so whatever would need one is refused. The mouse and keyboard stay off unless
 "Control computer" is on.
 
-It is on by default and only applies to Claude. It is told to ask before sending, buying, or deleting
-anything, but remember that it hears everything near the microphone while awake. Turning it off limits Claude
+With Grok, it gives everything Grok has in its own app, and **approves every action automatically**: web search and
+pages, files, commands, MCP servers, and skills.
+
+It is on by default and does not apply to ChatGPT. Both are told to ask before sending, buying, or deleting
+anything, but remember that they hear everything near the microphone while awake. Turning it off limits them
 to answering, which is safer and faster.
 
 ## Controlling the computer
@@ -128,7 +134,7 @@ ChatGPT lists the models a ChatGPT plan allows in Codex; others are refused, dep
 
 Speech recognition and the voice run on this computer. Questions and the last 40,000 characters of the
 conversation are sent to the chosen AI, along with the transcript and pictures of your screens while those are
-on. ChatGPT, Grok, and Claude without full access have no tools unless "Control computer" is on, and do not
+on. ChatGPT, and Claude and Grok without full access, have no tools unless "Control computer" is on, and do not
 see your `CLAUDE.md`, MCP servers, skills, hooks, or files.
 
 The conversation is kept in `%LOCALAPPDATA%\BrunoLLM\conversation.json` until you reset it. ChatGPT and Grok

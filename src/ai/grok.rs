@@ -7,11 +7,12 @@ use crate::control::{INPUT, RESUME_TOOL, SERVERS};
 use crate::process::spawn_detached;
 use crate::screen::Shot;
 use crate::screen_capture::Area;
+use crate::step;
 
 /// Makes Grok load the servers set up for Claude Code.
 const CLAUDE_SERVERS: &str = "GROK_CLAUDE_MCPS_ENABLED";
 /// Grok loads the servers, hooks, and skills set up for Claude Code and Cursor. They are of no use here
-/// and add seconds to every answer.
+/// and add seconds to every answer, unless the user wants full access.
 const SKIPPED_EXTRAS: [&str; 11] = [
     "GROK_CLAUDE_AGENTS_ENABLED",
     "GROK_CLAUDE_HOOKS_ENABLED",
@@ -37,25 +38,17 @@ const PROMPT: u64 = 3;
 pub fn call(request: &Request, prompt: &str) -> Call {
     let choice = &request.choice;
     let mut command = Command::new("grok");
-    command
-        // An empty `--tools` leaves every tool on. Naming a harmless one removes the others, and the
-        // deny rule blocks whatever is left.
-        .args(["--tools", "todo_write"])
-        .args(["--permission-mode", "dontAsk", "--disable-web-search"])
-        .args(["--no-subagents", "--no-plan", "--no-memory"]);
-    if request.control {
-        allow_control(&mut command);
+    if request.full_access {
+        use_own_setup(&mut command, request.control);
     } else {
-        command.args(["--deny", "*"]);
+        restrict(&mut command, request.control);
     }
     command
         .args(["agent", "--no-leader", "--model", &choice.model])
         .args(["--reasoning-effort", choice.effort.flag(), "stdio"])
-        .env("GROK_DISABLE_AUTOUPDATER", "1");
-    for extra in SKIPPED_EXTRAS {
-        let needed = request.control && extra == CLAUDE_SERVERS;
-        command.env(extra, needed.to_string());
-    }
+        .env("GROK_DISABLE_AUTOUPDATER", "1")
+        // Grok also runs the hooks of Claude Code. The answer is spoken, so none need announce it too.
+        .env("CLAUDE_STOP_NOTIFY_DISABLED", "1");
 
     let abilities = json!({ "fs": { "readTextFile": false, "writeTextFile": false } });
     let input = [
@@ -83,6 +76,33 @@ pub fn call(request: &Request, prompt: &str) -> Call {
     }
 }
 
+/// Leaves the user's settings, instructions, servers, and tools as they are in Grok and approves whatever it
+/// does, except that the mouse and keyboard follow `control`.
+fn use_own_setup(command: &mut Command, control: bool) {
+    // Nobody can approve a plan here.
+    command.args(["--always-approve", "--no-plan"]);
+    let denied = if control { RESUME_TOOL } else { "*" };
+    deny_input(command, denied);
+}
+
+fn restrict(command: &mut Command, control: bool) {
+    command
+        // An empty `--tools` leaves every tool on. Naming a harmless one removes the others, and the
+        // deny rules block whatever is left.
+        .args(["--tools", "todo_write"])
+        .args(["--permission-mode", "dontAsk", "--disable-web-search"])
+        .args(["--no-subagents", "--no-plan", "--no-memory"]);
+    if control {
+        allow_control(command);
+    } else {
+        command.args(["--deny", "*"]);
+    }
+    for extra in SKIPPED_EXTRAS {
+        let needed = control && extra == CLAUDE_SERVERS;
+        command.env(extra, needed.to_string());
+    }
+}
+
 /// Grok ignores servers passed to a session, so it uses the ones that Claude Code has under the same names.
 /// The other servers are loaded along with them, and may be used if the user's own Grok settings approve
 /// everything.
@@ -102,14 +122,19 @@ fn allow_control(command: &mut Command) {
     for tool in DENIED {
         command.args(["--deny", tool]);
     }
-    command
-        .arg("--deny")
-        .arg(format!("MCPTool({}__{RESUME_TOOL})", INPUT.name));
+    deny_input(command, RESUME_TOOL);
     for server in SERVERS {
         command
             .arg("--allow")
             .arg(format!("MCPTool({}__*)", server.name));
     }
+}
+
+/// A deny rule holds even when everything is approved.
+fn deny_input(command: &mut Command, tool: &str) {
+    command
+        .arg("--deny")
+        .arg(format!("MCPTool({}__{tool})", INPUT.name));
 }
 
 fn content(request: &Request, prompt: &str) -> Value {
@@ -205,6 +230,10 @@ fn hear_method(method: &str, message: &Value) -> Option<Event> {
             }
             // Keeps what is said before and after an attempt to use a tool apart.
             "tool_call" => Some(Event::Text("\n".into())),
+            // Comes when a tool starts and, with a status, when it ends.
+            "tool_call_update" if update["status"].is_null() => {
+                describe_call(update).map(Event::Step)
+            }
             _ => None,
         };
     }
@@ -215,10 +244,65 @@ fn hear_method(method: &str, message: &Value) -> Option<Event> {
     Some(Event::Reply(format!("{refusal}\n")))
 }
 
+/// Translates Grok's own tools to the names that `step::describe` knows.
+fn describe_call(update: &Value) -> Option<String> {
+    let input = &update["rawInput"];
+    match input["variant"].as_str() {
+        Some("SearchTool") => None,
+        Some("ReadFile") => step::describe("Read", &json!({ "file_path": input["target_file"] })),
+        Some("SearchReplace") => step::describe("Edit", input),
+        Some("ListDir") => Some("Looking through a folder".to_owned()),
+        Some("MCPTool") | None if input["tool_name"].is_string() => {
+            step::describe(input["tool_name"].as_str()?, &input["tool_input"])
+        }
+        Some(tool) => step::describe(tool, input),
+        None => match update["kind"].as_str()? {
+            "search" => step::describe("WebSearch", input),
+            // Only the title says which page it is.
+            "fetch" => step::describe("WebFetch", &json!({ "url": update["title"] })),
+            _ => None,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::settings::{Choice, Provider};
+
+    fn arguments(full_access: bool, control: bool) -> String {
+        let request = Request {
+            question: String::new(),
+            conversation: String::new(),
+            computer_audio: String::new(),
+            screen: Vec::new(),
+            control,
+            full_access,
+            provider: Provider::Grok,
+            choice: Choice::default_for(Provider::Grok),
+        };
+        let command = call(&request, "").command;
+        let arguments: Vec<_> = command
+            .get_args()
+            .filter_map(|part| part.to_str())
+            .collect();
+        arguments.join(" ")
+    }
+
+    #[test]
+    fn only_full_access_approves_everything() {
+        for control in [false, true] {
+            assert!(arguments(true, control).contains("--always-approve"));
+            assert!(!arguments(false, control).contains("--always-approve"));
+        }
+    }
+
+    #[test]
+    fn the_mouse_and_keyboard_follow_control_even_with_full_access() {
+        assert!(arguments(true, false).contains("--deny MCPTool(input__*)"));
+        assert!(!arguments(true, true).contains("--deny MCPTool(input__*)"));
+        assert!(arguments(true, true).contains("--deny MCPTool(input__input_resume)"));
+    }
 
     fn dialog() -> Dialog {
         Dialog {
@@ -292,6 +376,51 @@ mod tests {
             dialog.hear(error),
             Some(Event::Finished(Err("Not signed in".into())))
         );
+    }
+
+    #[test]
+    fn reads_a_step_when_a_tool_starts() {
+        let update = |status: Value| {
+            let input = json!({ "tool_name": "input__input_click", "tool_input": { "x": 1 } });
+            let update =
+                json!({ "sessionUpdate": "tool_call_update", "rawInput": input, "status": status });
+            json!({ "method": "session/update", "params": { "update": update } }).to_string()
+        };
+        let step = Event::Step("Using the mouse and keyboard".into());
+        assert_eq!(dialog().hear(&update(Value::Null)), Some(step));
+        assert_eq!(dialog().hear(&update("completed".into())), None);
+    }
+
+    #[test]
+    fn describes_its_own_tools() {
+        for (update, step) in [
+            (
+                json!({ "kind": "search", "rawInput": { "query": "rust news" } }),
+                Some("Searching the web for “rust news”"),
+            ),
+            (
+                json!({ "kind": "fetch", "title": "https://example.com", "rawInput": null }),
+                Some("Reading example.com"),
+            ),
+            (
+                json!({ "kind": "other", "rawInput": { "variant": "SearchTool", "query": "WebFetch" } }),
+                None,
+            ),
+            (
+                json!({ "rawInput": { "variant": "Bash", "command": "echo hi", "description": "Say hi" } }),
+                Some("Running a command: Say hi"),
+            ),
+            (
+                json!({ "rawInput": { "variant": "ReadFile", "target_file": r"C:\notes\todo.md" } }),
+                Some("Reading todo.md"),
+            ),
+            (
+                json!({ "rawInput": { "variant": "MCPTool", "tool_name": "stealth-fetch__fetch", "tool_input": { "url": "https://example.com" } } }),
+                Some("Reading example.com"),
+            ),
+        ] {
+            assert_eq!(describe_call(&update).as_deref(), step, "{update}");
+        }
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub struct Request {
     pub screen: Vec<Shot>,
     /// Whether the AI may use the mouse and keyboard.
     pub control: bool,
-    /// Whether Claude has everything that it has in Claude Code. The other providers ignore this.
+    /// Whether Claude and Grok have everything that they have in their own apps. ChatGPT ignores this.
     pub full_access: bool,
     pub provider: Provider,
     pub choice: Choice,
@@ -47,9 +47,18 @@ impl Request {
     }
 }
 
+/// What happens while a question is being answered.
+pub enum Update<'a> {
+    /// The next piece of the answer.
+    Text(&'a str),
+    /// What the AI is doing, in a few words.
+    Step(String),
+}
+
 #[derive(Debug, PartialEq)]
 enum Event {
     Text(String),
+    Step(String),
     Reply(String),
     Finished(Result<(), String>),
 }
@@ -66,8 +75,8 @@ struct Call {
     parse_event: ParseEvent,
 }
 
-/// Runs the provider's command-line tool, calling `on_text` with each piece of the answer as it
-/// arrives. Cancelling ends it with an error.
+/// Runs the provider's command-line tool, calling `on_update` with each piece of the answer and each step
+/// towards it as they arrive. Cancelling ends it with an error.
 ///
 /// Unless `Request::control` or `Request::full_access` is set, every provider runs without the ability to
 /// act, so that speech picked up by an always-on microphone can never do more than get an answer. With
@@ -76,7 +85,7 @@ struct Call {
 pub fn ask(
     request: &Request,
     cancellation: &Cancellation,
-    mut on_text: impl FnMut(&str),
+    mut on_update: impl FnMut(Update),
 ) -> Result<()> {
     let provider = request.provider;
     if request.control {
@@ -129,7 +138,8 @@ pub fn ask(
     let mut outcome = None;
     for line in BufReader::new(stdout).lines() {
         match parse_event(&line?) {
-            Some(Event::Text(text)) => on_text(&text),
+            Some(Event::Text(text)) => on_update(Update::Text(&text)),
+            Some(Event::Step(step)) => on_update(Update::Step(step)),
             Some(Event::Reply(reply)) => {
                 if let Some(stdin) = &mut stdin {
                     let _ = stdin.write_all(reply.as_bytes());
@@ -182,7 +192,7 @@ const NO_TOOLS: &str = "You have no tools and cannot look anything up, run anyth
      so never try to and never claim to have done so. If an answer depends on recent events, say that \
      you cannot check.";
 
-const FULL_ACCESS: &str = "You have the user's own Claude Code setup: their instructions, web search and \
+const FULL_ACCESS: &str = "You have the user's own setup of your app: their instructions, web search and \
      fetching, MCP servers, files, and commands. Look things up when an answer depends on current \
      information, or when the user names a website, instead of answering from memory. Before looking \
      something up, say so in a few words, since the user hears nothing while you work. Then say only the \
@@ -249,7 +259,7 @@ fn describe(screen: &[Shot]) -> String {
 }
 
 fn instructions(request: &Request) -> String {
-    let full_access = request.full_access && request.provider == Provider::Claude;
+    let full_access = request.full_access && request.provider.supports_full_access();
     let aiming = if aims_with_pictures(request) {
         AIM_WITH_PICTURES
     } else {
@@ -325,8 +335,10 @@ mod tests {
 
     fn answer(request: &Request) -> String {
         let mut answer = String::new();
-        ask(request, &Cancellation::default(), |text| {
-            answer.push_str(text)
+        ask(request, &Cancellation::default(), |update| {
+            if let Update::Text(text) = update {
+                answer.push_str(text);
+            }
         })
         .unwrap();
         answer
@@ -399,23 +411,32 @@ mod tests {
     #[test]
     #[ignore = "uses the real accounts"]
     fn full_access_reaches_the_web_and_the_users_setup() {
-        let ask = |question: &'static str| {
+        let ask = |provider: Provider, question: &'static str| {
             thread::spawn(move || {
-                let mut request = request(Provider::Claude, question);
+                let mut request = request(provider, question);
                 request.full_access = true;
                 let started = std::time::Instant::now();
                 let answer = answer(&request);
-                println!("{:?} {question}\n  {answer}", started.elapsed());
+                println!(
+                    "{provider:?} {:?} {question}\n  {answer}",
+                    started.elapsed()
+                );
                 answer
             })
         };
-        let web = ask("Open example.com and tell me word for word what its main heading says.");
+        let web = [Provider::Claude, Provider::Grok].map(|provider| {
+            let question = "Open example.com and tell me word for word what its main heading says.";
+            ask(provider, question)
+        });
         let setup = ask(
+            Provider::Claude,
             "Without using any tools: which terminal do my own global instructions say I use, and do \
              you have tools from a server called screenshot, and from one called input?",
         );
-        let plain = ask("What is the capital of Australia?");
-        assert!(web.join().unwrap().contains("Example Domain"));
+        let plain = ask(Provider::Claude, "What is the capital of Australia?");
+        for web in web {
+            assert!(web.join().unwrap().contains("Example Domain"));
+        }
         assert!(setup.join().unwrap().contains("PowerShell"));
         assert!(plain.join().unwrap().contains("Canberra"));
     }
@@ -489,5 +510,24 @@ mod tests {
             assert!(!made.exists(), "{provider:?} created a file");
         }
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    #[ignore = "asks the real providers"]
+    fn every_provider_reports_its_steps() {
+        for provider in Provider::ALL {
+            let question = "Use the screenshot server to list my monitors, and say how many there are. Click nothing.";
+            let mut request = request(provider, question);
+            request.control = true;
+            let mut steps = Vec::new();
+            ask(&request, &Cancellation::default(), |update| {
+                if let Update::Step(step) = update {
+                    steps.push(step);
+                }
+            })
+            .unwrap();
+            println!("{provider:?}: {steps:?}");
+            assert!(steps.contains(&"Looking at the screen".to_owned()));
+        }
     }
 }

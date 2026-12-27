@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 
 use super::{Call, Event, Request, to_base64};
 use crate::control::{INPUT, RESUME_TOOL, SERVERS};
+use crate::step;
 
 /// Runs without tools or user customizations, which also keeps startup fast, unless the request allows them.
 pub fn call(request: &Request, instructions: &str, prompt: &str) -> Call {
@@ -107,6 +108,12 @@ fn parse_event(line: &str) -> Option<Event> {
             let text = event["delta"]["text"].as_str()?;
             Some(Event::Text(text.to_owned()))
         }
+        // Comes as soon as a tool is called, by Claude or by a subagent.
+        "assistant" => {
+            let content = event["message"]["content"].as_array()?;
+            let call = content.iter().find(|block| block["type"] == "tool_use")?;
+            step::describe(call["name"].as_str()?, &call["input"]).map(Event::Step)
+        }
         "result" if event["is_error"] == true => {
             let message = event["result"].as_str().unwrap_or("an unknown error");
             Some(Event::Finished(Err(message.to_owned())))
@@ -152,6 +159,17 @@ mod tests {
     fn ignores_subagents() {
         let line = r#"{"type":"stream_event","parent_tool_use_id":"toolu_1","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"4"}}}"#;
         assert_eq!(parse_event(line), None);
+    }
+
+    #[test]
+    fn reads_steps_of_claude_and_of_subagents() {
+        for parent in ["null", r#""toolu_1""#] {
+            let line = format!(
+                r#"{{"type":"assistant","parent_tool_use_id":{parent},"message":{{"content":[{{"type":"tool_use","name":"WebSearch","input":{{"query":"news"}}}}]}}}}"#
+            );
+            let step = Event::Step("Searching the web for “news”".into());
+            assert_eq!(parse_event(&line), Some(step));
+        }
     }
 
     #[test]

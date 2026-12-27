@@ -2,16 +2,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Button, CentralPanel, Color32, ComboBox, Frame, Id, Label, Layout, Margin, Panel,
-    ProgressBar, RichText, ScrollArea, Slider, Spinner, Stroke, Ui, ViewportCommand, WindowLevel,
+    Align, Button, CentralPanel, Color32, ComboBox, Frame, Label, Layout, Margin, Panel,
+    ProgressBar, RichText, Slider, Ui, ViewportCommand, WindowLevel,
 };
 
 use crate::assistant::{Assistant, Microphone, State};
 use crate::audio::Source;
 use crate::caption_panel;
 use crate::computer::Computer;
-use crate::conversation::{Conversation, Exchange, Progress};
-use crate::copy_button::copy_button;
+use crate::conversation::Conversation;
+use crate::conversation_view;
 use crate::focus::Focus;
 use crate::help;
 use crate::icon_button::{Icon, icon_button};
@@ -21,9 +21,7 @@ use crate::screen::Screen;
 use crate::screen_panel;
 use crate::settings::{Provider, SPEEDS, Settings};
 use crate::space_between::space_between;
-use crate::theme::{
-    self, ACCENT, ACCENT_TEXT, BACKGROUND, BORDER, CARD, CARD_BORDER, ERROR, MUTED, RADIUS, SURFACE,
-};
+use crate::theme::{self, ACCENT, ACCENT_TEXT, BACKGROUND, BORDER, ERROR, MUTED, RADIUS, SURFACE};
 use crate::toggle::toggle;
 use crate::voice;
 use crate::voices::{self, Sample};
@@ -180,9 +178,9 @@ impl eframe::App for App {
                 .exact_size(HELP_WIDTH)
                 .show(ui, help::show);
         }
-        CentralPanel::default()
-            .frame(panel)
-            .show(ui, |ui| conversation(ui, state.conversation.exchanges()));
+        CentralPanel::default().frame(panel).show(ui, |ui| {
+            conversation_view::show(ui, state.conversation.exchanges())
+        });
         let settings = state.settings.clone();
         drop(state);
         self.assistant.set_voice_speed(settings.voice_speed);
@@ -402,19 +400,19 @@ fn status(state: &State) -> (&'static str, Color32) {
 /// What the AI may do besides answering.
 fn permissions(ui: &mut Ui, state: &mut State) {
     const SIZE: [f32; 2] = [64.0, 30.0];
-    let is_claude = state.settings.provider == Provider::Claude;
+    let supported = state.settings.provider.supports_full_access();
     let full_access = &mut state.settings.full_access;
     let control = &mut state.control;
     let access = ui
         .add_enabled(
-            is_claude,
-            switch_button("Full access", *full_access && is_claude).min_size(SIZE.into()),
+            supported,
+            switch_button("Full access", *full_access && supported).min_size(SIZE.into()),
         )
         .on_hover_text(
-            "Give Claude the web, your MCP servers, files, commands, and CLAUDE.md, as in Claude \
-             Code. Answers are faster when off.",
+            "Give Claude or Grok the web, your MCP servers, files, commands, and instructions, as in \
+             their own apps. Grok may do anything without asking. Answers are faster when off.",
         )
-        .on_disabled_hover_text("Only for Claude");
+        .on_disabled_hover_text("Only for Claude and Grok");
     if access.clicked() {
         *full_access = !*full_access;
     }
@@ -473,67 +471,4 @@ fn microphone_bar(ui: &mut Ui, state: &State) {
 
 fn caption(ui: &mut Ui, text: &str) {
     ui.add(Label::new(RichText::new(text).size(12.0).color(MUTED)).truncate());
-}
-
-fn conversation(ui: &mut Ui, exchanges: &[Exchange]) {
-    if exchanges.is_empty() {
-        ui.centered_and_justified(|ui| {
-            ui.label(
-                RichText::new("Try “Wake up”, then ask me anything")
-                    .size(18.0)
-                    .color(MUTED),
-            );
-        });
-        return;
-    }
-    ScrollArea::vertical()
-        .auto_shrink(false)
-        .stick_to_bottom(true)
-        .show(ui, |ui| {
-            for exchange in exchanges {
-                exchange_card(ui, exchange);
-                ui.add_space(12.0);
-            }
-        });
-}
-
-fn exchange_card(ui: &mut Ui, exchange: &Exchange) {
-    Frame::new()
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, CARD_BORDER))
-        .corner_radius(RADIUS)
-        .inner_margin(Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new(&exchange.question)
-                    .size(14.0)
-                    .color(ACCENT_TEXT),
-            );
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&exchange.answered_by).size(12.0).color(MUTED));
-                if exchange.answer.is_empty() {
-                    return;
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    copy_button(ui, Id::unique(("copy", exchange.id)), &exchange.answer);
-                });
-            });
-            ui.add_space(6.0);
-            if !exchange.answer.is_empty() {
-                ui.label(RichText::new(&exchange.answer).size(18.0));
-            }
-            match &exchange.progress {
-                Progress::Answering => {
-                    ui.add(Spinner::new().color(MUTED));
-                }
-                Progress::Failed(reason) => {
-                    ui.label(RichText::new(reason).color(ERROR));
-                }
-                Progress::Stopped => {
-                    ui.label(RichText::new("Stopped").color(MUTED));
-                }
-                Progress::Done => {}
-            }
-        });
 }

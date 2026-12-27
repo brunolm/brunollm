@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,22 @@ pub struct Exchange {
     /// Which AI is answering.
     pub answered_by: String,
     pub progress: Progress,
+    /// What the AI has done for the answer, oldest first. Not saved.
+    pub steps: Vec<String>,
+    began: Instant,
+    ended: Option<Instant>,
+}
+
+impl Exchange {
+    /// How long the answer took, or has been taking so far.
+    pub fn time_taken(&self) -> Duration {
+        self.ended.unwrap_or_else(Instant::now) - self.began
+    }
+
+    fn end(&mut self, progress: Progress) {
+        self.progress = progress;
+        self.ended = Some(Instant::now());
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,6 +98,9 @@ impl Conversation {
             answer: String::new(),
             answered_by,
             progress: Progress::Answering,
+            steps: Vec::new(),
+            began: Instant::now(),
+            ended: None,
         });
         id
     }
@@ -95,6 +115,15 @@ impl Conversation {
                 text
             };
             exchange.answer.push_str(text);
+        }
+    }
+
+    /// Does nothing if the answer was stopped or the conversation was reset in the meantime.
+    pub fn add_step(&mut self, id: u64, step: String) {
+        if let Some(exchange) = self.find_answering(id)
+            && exchange.steps.last() != Some(&step)
+        {
+            exchange.steps.push(step);
         }
     }
 
@@ -130,7 +159,7 @@ impl Conversation {
     pub fn stop_answering(&mut self) {
         for exchange in &mut self.exchanges {
             if exchange.progress == Progress::Answering {
-                exchange.progress = Progress::Stopped;
+                exchange.end(Progress::Stopped);
             }
         }
     }
@@ -185,7 +214,7 @@ impl Conversation {
         let Some(exchange) = self.find_answering(id) else {
             return false;
         };
-        exchange.progress = progress;
+        exchange.end(progress);
         true
     }
 
@@ -313,6 +342,21 @@ mod tests {
             conversation.append(id, piece);
         }
         assert_eq!(conversation.exchanges()[0].answer, "Opening it.\nDone.");
+    }
+
+    #[test]
+    fn keeps_the_steps_of_an_answer_until_it_ends() {
+        let mut conversation = Conversation::unsaved();
+        let id = conversation.begin("Research it".into(), "AI".into());
+        for step in ["Searching", "Searching", "Reading", "Searching"] {
+            conversation.add_step(id, step.into());
+        }
+        conversation.finish(id, Ok(()));
+        conversation.add_step(id, "Too late".into());
+
+        let exchange = &conversation.exchanges()[0];
+        assert_eq!(exchange.steps, ["Searching", "Reading", "Searching"]);
+        assert_eq!(exchange.time_taken(), exchange.time_taken());
     }
 
     #[test]

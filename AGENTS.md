@@ -39,7 +39,8 @@ computer audio → computer ─────┘                                  
 | `ai.rs`, `ai\`, `cancellation.rs` | Prompts, running each provider's CLI, and stopping it |
 | `control.rs` | The servers that let the AI use the mouse, keyboard, and screenshots |
 | `settings.rs` | Saved settings, providers, models, and effort levels |
-| `conversation.rs` | Questions and answers, saved to disk |
+| `conversation.rs`, `conversation_view.rs` | Questions and answers, saved to disk, and how they are shown |
+| `step.rs` | Turns the tools an AI uses into short progress messages |
 | `sentences.rs`, `voice.rs`, `voices.rs`, `playback.rs`, `sentence_buffer.rs`, `tempo.rs`, `phrases.rs` | Speaking |
 | `app.rs`, `help.rs`, `theme.rs`, `toggle.rs`, `icon_button.rs`, `copy_button.rs`, `space_between.rs` | Window |
 | `process.rs` | Child processes that end with the app, and file locations |
@@ -59,7 +60,7 @@ computer audio → computer ─────┘                                  
   `<computer_audio>` with angle brackets removed, and keep
   every provider without tools unless `Request::control` or `Request::full_access` is set.
 - **`-p` does not limit Claude:** the other arguments in `claude.rs` do. Full access leaves them out, but still
-  has to block the input server while control is off.
+  has to block the input server while control is off. The same goes for Grok, which gets `--always-approve` then.
 - **Control never includes `input_resume`:** the user stops the AI by touching the mouse,
   and with that tool it could go on anyway. Only `control::rearm` calls it, for a new request.
 - **Speech is made barely faster than real time**, about 1.35 times on an RTX 3080 Ti laptop. `sentence_buffer.rs`

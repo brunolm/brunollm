@@ -44,6 +44,14 @@ impl Provider {
             Self::Claude | Self::Grok => false,
         }
     }
+
+    /// Whether `Settings::full_access` applies to it.
+    pub fn supports_full_access(self) -> bool {
+        match self {
+            Self::Claude | Self::Grok => true,
+            Self::ChatGpt => false,
+        }
+    }
 }
 
 pub struct Model {
@@ -199,7 +207,7 @@ pub struct Settings {
     /// Whether the window stays above all others.
     pub always_on_top: bool,
     pub provider: Provider,
-    /// Whether Claude has everything that it has in Claude Code.
+    /// Whether Claude and Grok have everything that they have in their own apps.
     pub full_access: bool,
     /// How many of the latest lines of computer audio to send with each question.
     pub caption_lines: usize,
