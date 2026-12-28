@@ -15,11 +15,14 @@ use crate::timeline::Timeline;
 use crate::transcript;
 
 /// The most lines that can be picked to send with a question.
-pub const MAX_CONTEXT_LINES: usize = 500;
-/// About 45 minutes of talking. Beyond this, the AI stops seeing the oldest captions.
-const MAX_CONTEXT_CHARS: usize = 40_000;
+pub const MAX_CONTEXT_LINES: usize = MAX_CAPTIONS;
+/// Enough for that many lines of usual length, while still fitting in what the AI can read at once.
+/// Beyond this, it stops seeing the oldest captions.
+const MAX_CONTEXT_CHARS: usize = 300_000;
 /// About three hours of talking.
 const MAX_CAPTIONS: usize = 5_000;
+/// Marks the user's lines for the AI, which would take "You" for itself.
+const PROMPT_USER: &str = "User";
 const HISTORY_SECONDS: usize = 45;
 /// Videos rarely pause, so long stretches are cut to keep the captions close behind.
 const PAUSES: Pauses = Pauses {
@@ -29,55 +32,104 @@ const PAUSES: Pauses = Pauses {
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const STALLED_AFTER: Duration = Duration::from_secs(5);
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Speaker {
+    Computer,
+    User,
+}
+
 pub struct Caption {
     pub at: DateTime<Local>,
+    pub speaker: Speaker,
     pub text: String,
+}
+
+impl Caption {
+    /// The caption with its time, and with `user` before what the user said.
+    pub fn line(&self, user: &str) -> String {
+        let speaker = match self.speaker {
+            Speaker::Computer => String::new(),
+            Speaker::User => format!("{user}: "),
+        };
+        format!("[{}] {speaker}{}\n", self.at.format("%H:%M:%S"), self.text)
+    }
+}
+
+/// Which of the captions to send with a question.
+#[derive(Clone, Copy)]
+pub struct Included {
+    /// How many of the latest lines to send at most.
+    pub lines: usize,
+    /// Whether what the user said is sent too. Otherwise those lines do not count either.
+    pub own: bool,
+}
+
+impl Included {
+    pub fn allows(self, caption: &Caption) -> bool {
+        self.own || caption.speaker == Speaker::Computer
+    }
 }
 
 #[derive(Default)]
 pub struct Captions {
-    /// Whether to write down what the computer plays, and to send it along with questions.
+    /// Whether to write down what the computer plays and the user says, and to send it along with
+    /// questions.
     pub enabled: bool,
     pub lines: VecDeque<Caption>,
     pub error: Option<String>,
+    /// Why the last attempt to save the lines failed.
+    pub save_error: Option<String>,
 }
 
 impl Captions {
-    /// Where the lines to send with a question start, given how many to include at most.
-    pub fn context_start(&self, included: usize) -> usize {
+    /// Where the lines to send with a question start. Some after it may still not be allowed.
+    pub fn context_start(&self, included: Included) -> usize {
         if !self.enabled {
             return self.lines.len();
         }
         let mut remaining = MAX_CONTEXT_CHARS;
-        let fitting = self
-            .lines
+        self.lines
             .iter()
+            .enumerate()
             .rev()
-            .take(included)
-            .take_while(|caption| {
-                let length = context_line(caption).len();
+            .filter(|(_, caption)| included.allows(caption))
+            .take(included.lines)
+            .take_while(|(_, caption)| {
+                let length = caption.line(PROMPT_USER).len();
                 let fits = length <= remaining;
                 remaining = remaining.saturating_sub(length);
                 fits
             })
-            .count();
-        self.lines.len() - fitting
+            .last()
+            .map_or(self.lines.len(), |(index, _)| index)
     }
 
-    /// The latest captions as text, oldest first, or nothing when turned off.
-    fn context(&self, included: usize) -> String {
+    /// The lines to send with a question, oldest first, or none when turned off.
+    pub fn sent(&self, included: Included) -> impl Iterator<Item = &Caption> {
         self.lines
             .range(self.context_start(included)..)
-            .map(context_line)
+            .filter(move |caption| included.allows(caption))
+    }
+
+    /// Writes down what the user said, if turned on.
+    pub fn push_user(&mut self, text: String) {
+        if self.enabled {
+            self.push(Speaker::User, text);
+        }
+    }
+
+    fn context(&self, included: Included) -> String {
+        self.sent(included)
+            .map(|caption| caption.line(PROMPT_USER))
             .collect()
     }
 
-    fn push(&mut self, text: String) {
+    fn push(&mut self, speaker: Speaker, text: String) {
         if self.lines.len() == MAX_CAPTIONS {
             self.lines.pop_front();
         }
         let at = Local::now();
-        self.lines.push_back(Caption { at, text });
+        self.lines.push_back(Caption { at, speaker, text });
     }
 }
 
@@ -102,7 +154,7 @@ impl Computer {
         self.captions.lock().unwrap()
     }
 
-    pub fn context(&self, included: usize) -> String {
+    pub fn context(&self, included: Included) -> String {
         self.captions().context(included)
     }
 
@@ -167,7 +219,7 @@ impl Computer {
                     history.around(from, to, Transcriber::MARGIN).to_vec()
                 };
                 if let Some(text) = transcript::clean(&engine.transcribe(&samples)?) {
-                    self.captions().push(text);
+                    self.captions().push(Speaker::Computer, text);
                     ui.request_repaint();
                 }
             }
@@ -213,10 +265,6 @@ impl Transcriber {
     }
 }
 
-fn context_line(caption: &Caption) -> String {
-    format!("[{}] {}\n", caption.at.format("%H:%M:%S"), caption.text)
-}
-
 fn is_audible(samples: &[f32]) -> bool {
     const QUIET: f32 = 0.001;
     !samples.is_empty() && rms(samples) > QUIET
@@ -229,11 +277,15 @@ mod tests {
     #[test]
     fn context_is_only_given_while_enabled() {
         let mut captions = Captions::default();
-        captions.push("Hello and welcome.".into());
-        assert_eq!(captions.context(10), "");
+        captions.push(Speaker::Computer, "Hello and welcome.".into());
+        assert_eq!(captions.context(latest(10)), "");
 
         captions.enabled = true;
-        assert!(captions.context(10).ends_with("] Hello and welcome.\n"));
+        assert!(
+            captions
+                .context(latest(10))
+                .ends_with("] Hello and welcome.\n")
+        );
     }
 
     #[test]
@@ -243,15 +295,48 @@ mod tests {
             ..Captions::default()
         };
         for text in ["One.", "Two.", "Three."] {
-            captions.push(text.into());
+            captions.push(Speaker::Computer, text.into());
         }
-        assert_eq!(captions.context(0), "");
-        assert_eq!(captions.context_start(2), 1);
-        let context = captions.context(2);
+        assert_eq!(captions.context(latest(0)), "");
+        assert_eq!(captions.context_start(latest(2)), 1);
+        let context = captions.context(latest(2));
         assert!(
             !context.contains("One.") && context.contains("Two.") && context.contains("Three.")
         );
-        assert_eq!(captions.context(10).lines().count(), 3);
+        assert_eq!(captions.context(latest(10)).lines().count(), 3);
+    }
+
+    #[test]
+    fn what_the_user_says_is_kept_but_only_sent_if_picked() {
+        let mut captions = Captions::default();
+        captions.push_user("Not written down.".into());
+        assert!(captions.lines.is_empty());
+
+        captions.enabled = true;
+        captions.push(Speaker::Computer, "One.".into());
+        captions.push_user("What was that?".into());
+        captions.push(Speaker::Computer, "Two.".into());
+        captions.push_user("And that?".into());
+
+        assert_eq!(captions.lines.len(), 4);
+        assert!(
+            captions.lines[1]
+                .line("You")
+                .ends_with("] You: What was that?\n")
+        );
+        let context = captions.context(latest(2));
+        assert!(context.contains("One.") && context.contains("Two."));
+        assert!(!context.contains("that?"));
+        assert_eq!(captions.sent(latest(1)).count(), 1);
+
+        let own = Included {
+            lines: 3,
+            own: true,
+        };
+        let context = captions.context(own);
+        assert!(!context.contains("One."));
+        assert!(context.contains("] User: What was that?\n") && context.contains("Two."));
+        assert!(context.ends_with("] User: And that?\n"));
     }
 
     #[test]
@@ -260,10 +345,14 @@ mod tests {
             enabled: true,
             ..Captions::default()
         };
-        captions.push("x".repeat(MAX_CONTEXT_CHARS));
-        captions.push("The end.".into());
-        let context = captions.context(10);
+        captions.push(Speaker::Computer, "x".repeat(MAX_CONTEXT_CHARS));
+        captions.push(Speaker::Computer, "The end.".into());
+        let context = captions.context(latest(10));
         assert!(context.ends_with("The end.\n"));
         assert!(!context.contains('x'));
+    }
+
+    fn latest(lines: usize) -> Included {
+        Included { lines, own: false }
     }
 }

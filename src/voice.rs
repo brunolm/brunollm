@@ -85,6 +85,11 @@ impl Voice {
         self.queue.lock().unwrap().set_speed(speed);
     }
 
+    /// From 0 to 1.
+    pub fn set_volume(&self, volume: f32) {
+        self.queue.lock().unwrap().set_volume(volume);
+    }
+
     /// `voice` is the name of a sample.
     pub fn say(&self, turn: Turn, voice: String, text: String) {
         // Sending fails only after the voice stopped, which has already been reported.

@@ -8,6 +8,7 @@ mod audio;
 mod background;
 mod button_icon;
 mod cancellation;
+mod caption_file;
 mod caption_panel;
 mod closeups;
 mod command;

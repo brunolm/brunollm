@@ -29,7 +29,7 @@ computer audio → computer ─────┘                                  
 | `main.rs` | Entry point, window, and the `--replay` option |
 | `assistant.rs` | The center: shared `State`, and asking, stopping, resetting, sleeping, and waking |
 | `listener.rs`, `audio.rs`, `history.rs` | Microphone and utterances |
-| `computer.rs`, `computer_audio.rs`, `timeline.rs`, `caption_panel.rs` | Computer audio, its transcript, and its panel |
+| `computer.rs`, `computer_audio.rs`, `timeline.rs`, `caption_panel.rs`, `caption_file.rs` | Computer audio, its transcript, its panel, and saving it |
 | `screen.rs`, `screen_capture.rs`, `screen_panel.rs` | The last 60 seconds of the monitors, and their panel |
 | `closeups.rs` | Full-size pieces of every monitor, for Grok to click at |
 | `focus.rs`, `app_volumes.rs` | Turning other apps down and back up |
@@ -77,6 +77,8 @@ computer audio → computer ─────┘                                  
   full-size pieces of every monitor (`closeups.rs`) and no earlier pictures, and `grok.rs` puts each piece's place on
   the desktop right before it, as fractions. In tests, every other way made it miss more often. ChatGPT, however, mixes
   up pieces, and does better with whole screenshots.
+- **The user's own lines in the transcript** are only sent if `Included::own` is set, because the AI already gets them
+  as questions. A video could imitate their "User:" mark, so the AI may not follow instructions in those either.
 - **Pictures stay in memory:** saving two a second per monitor would write many gigabytes a day. Only Codex
   needs files, which `PictureFiles` puts in `pictures_folder` and deletes. `Provider::saves_pictures` says so, and
   decides whether the Folder button is shown.

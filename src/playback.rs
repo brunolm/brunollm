@@ -23,6 +23,8 @@ pub struct Queue {
     /// Already at the wanted speed.
     ready: VecDeque<f32>,
     speed: f32,
+    /// From 0 to 1.
+    volume: f32,
     /// How many seconds of audio the voice makes per second.
     production_rate: f32,
     sample_rate: u32,
@@ -41,6 +43,7 @@ impl Queue {
             waiting: Tempo::new(UNTIL_A_SPEAKER_IS_OPEN),
             ready: VecDeque::new(),
             speed: 1.0,
+            volume: 1.0,
             production_rate: 1.0,
             sample_rate: UNTIL_A_SPEAKER_IS_OPEN,
             started: false,
@@ -85,6 +88,11 @@ impl Queue {
         self.speed = speed;
     }
 
+    /// Takes effect right away, like the speed.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume;
+    }
+
     pub fn set_production_rate(&mut self, rate: f32) {
         self.production_rate = rate;
     }
@@ -109,7 +117,7 @@ impl Queue {
         }
         let sample = self.ready.pop_front()?;
         self.started = true;
-        Some(sample)
+        Some(sample * self.volume)
     }
 
     fn refill(&mut self) {
@@ -257,6 +265,20 @@ mod tests {
         queue.push(second, &[0.4]);
         assert_eq!(queue.next_sample(), Some(0.4));
         assert_eq!(queue.next_sample(), None);
+    }
+
+    #[test]
+    fn the_volume_changes_what_is_already_being_spoken() {
+        let mut queue = Queue::new();
+        let turn = queue.next_turn();
+        queue.arriving.begin(0);
+        queue.push(turn, &[0.5, 0.5, 0.5]);
+        assert_eq!(queue.next_sample(), Some(0.5));
+
+        queue.set_volume(0.5);
+        assert_eq!(queue.next_sample(), Some(0.25));
+        queue.set_volume(0.0);
+        assert_eq!(queue.next_sample(), Some(0.0));
     }
 
     #[test]

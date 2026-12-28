@@ -160,6 +160,10 @@ impl Assistant {
         self.voice().set_speed(speed);
     }
 
+    pub fn set_voice_volume(&self, volume: f32) {
+        self.voice().set_volume(volume);
+    }
+
     pub fn is_speaking(&self) -> bool {
         self.voice().is_speaking()
     }
@@ -216,7 +220,7 @@ impl Assistant {
 
         let action = self.update(|state| {
             let action = state.session.hear(&transcript);
-            // What is said while asleep or muted is never kept or shown.
+            // What is said while asleep or muted is not shown here.
             state.last_heard = if state.session.is_attentive() {
                 transcript.clone()
             } else {
@@ -225,7 +229,12 @@ impl Assistant {
             action
         });
         match action {
-            Some(Action::Ask(question)) => self.ask(question),
+            Some(Action::Ask(question)) => {
+                self.ask(question.clone());
+                // Added only now, so that the question is not also in the transcript sent with it.
+                self.write_down(question);
+            }
+            Some(Action::WriteDown(text)) => self.write_down(text),
             Some(Action::Reset) => self.reset(),
             Some(Action::Stop) => self.stop(),
             Some(Action::Transcribe(on)) => self.computer.captions().enabled = on,
@@ -273,6 +282,14 @@ impl Assistant {
         self.cancel_running();
     }
 
+    /// Adds what the user said to the transcript of computer audio, unless they turned that off.
+    fn write_down(&self, said: String) {
+        let listen = self.state().settings.caption_listen;
+        if listen {
+            self.computer.captions().push_user(said);
+        }
+    }
+
     /// What the user meant while something else was audible, or nothing if the microphone only picked that
     /// up, or a passing remark to the voice such as "right".
     fn interpret_over_background(&self, transcript: String, over_voice: bool) -> Option<String> {
@@ -307,12 +324,12 @@ impl Assistant {
             Some(beginning) => format!("{beginning} {question}"),
             None => question,
         };
-        let (caption_lines, pictures) = {
+        let (captions, pictures) = {
             let settings = &self.state().settings;
-            (settings.caption_lines, settings.screen_pictures)
+            (settings.included_captions(), settings.screen_pictures)
         };
         let screen = self.screen.recording().pick(pictures);
-        let computer_audio = self.computer.context(caption_lines);
+        let computer_audio = self.computer.context(captions);
         let additions = Arc::new(Additions::default());
         let (id, request, voice) = self.update(|state| {
             state.conversation.stop_answering();

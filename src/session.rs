@@ -3,6 +3,8 @@ use crate::command::{self, Command};
 #[derive(Debug, PartialEq)]
 pub enum Action {
     Ask(String),
+    /// Said while asleep: only for the transcript, and never answered.
+    WriteDown(String),
     Reset,
     Stop,
     Sleep,
@@ -63,7 +65,8 @@ impl Session {
                     Some(Action::Wake)
                 }
                 Some(Command::Focus(on)) => Some(Action::Focus(on)),
-                _ => None,
+                Some(_) => None,
+                None => Some(Action::WriteDown(transcript.to_owned())),
             };
         }
         if self.muted && command != Some(Command::Mute(false)) {
@@ -95,11 +98,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn asleep_it_only_wakes_up_and_changes_the_volume() {
+    fn asleep_it_answers_nothing() {
         let mut session = Session::new();
-        assert_eq!(session.hear("What day is it?"), None);
+        for said in ["What day is it?", "When should I wake up?"] {
+            assert_eq!(session.hear(said), Some(Action::WriteDown(said.into())));
+        }
         assert_eq!(session.hear("Reset"), None);
-        assert_eq!(session.hear("When should I wake up?"), None);
         assert_eq!(session.hear("Focus."), Some(Action::Focus(true)));
         assert_eq!(session.hear("Unfocus."), Some(Action::Focus(false)));
         assert!(!session.is_active());
@@ -121,7 +125,10 @@ mod tests {
         assert_eq!(session.hear("Reset"), Some(Action::Reset));
 
         assert_eq!(session.hear("Sleep."), Some(Action::Sleep));
-        assert_eq!(session.hear("Tell me more."), None);
+        assert_eq!(
+            session.hear("Tell me more."),
+            Some(Action::WriteDown("Tell me more.".into()))
+        );
     }
 
     #[test]

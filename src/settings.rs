@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::computer::Included;
 use crate::process::data_folder;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -204,6 +205,8 @@ pub struct Settings {
     pub voice: String,
     /// How fast answers are read out, where 1 is normal.
     pub voice_speed: f32,
+    /// How loud answers are read out, from 0 to 1.
+    pub voice_volume: f32,
     /// Whether the window stays above all others.
     pub always_on_top: bool,
     pub provider: Provider,
@@ -211,6 +214,10 @@ pub struct Settings {
     pub full_access: bool,
     /// How many of the latest lines of computer audio to send with each question.
     pub caption_lines: usize,
+    /// Whether those lines include what the user said.
+    pub caption_own_lines: bool,
+    /// Whether to write down what the user says along with the computer audio.
+    pub caption_listen: bool,
     /// How many pictures of the screen to send with each question.
     pub screen_pictures: usize,
     claude: Choice,
@@ -223,10 +230,13 @@ impl Default for Settings {
         Self {
             voice: "Forsen".to_owned(),
             voice_speed: 1.0,
+            voice_volume: 1.0,
             always_on_top: false,
             provider: Provider::default(),
             full_access: true,
             caption_lines: 200,
+            caption_own_lines: false,
+            caption_listen: true,
             screen_pictures: 12,
             claude: Choice::default_for(Provider::Claude),
             chatgpt: Choice::default_for(Provider::ChatGpt),
@@ -247,12 +257,20 @@ impl Settings {
             settings.choice_for(provider).make_valid(provider);
         }
         settings.voice_speed = settings.voice_speed.clamp(*SPEEDS.start(), *SPEEDS.end());
+        settings.voice_volume = settings.voice_volume.clamp(0.0, 1.0);
         settings
     }
 
     /// The model and effort for the selected provider.
     pub fn choice(&mut self) -> &mut Choice {
         self.choice_for(self.provider)
+    }
+
+    pub fn included_captions(&self) -> Included {
+        Included {
+            lines: self.caption_lines,
+            own: self.caption_own_lines,
+        }
     }
 
     pub fn save(&self) -> Result<()> {

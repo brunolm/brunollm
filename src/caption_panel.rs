@@ -4,24 +4,40 @@ use eframe::egui::{
     vec2,
 };
 
-use crate::computer::{Caption, Captions, MAX_CONTEXT_LINES};
+use crate::caption_file;
+use crate::computer::{Caption, Captions, Included, MAX_CONTEXT_LINES, Speaker};
 use crate::theme::{ACCENT, ERROR, MUTED, TEXT};
 use crate::toggle::titled_toggle;
 
 const TEXT_SIZE: f32 = 14.0;
 
-/// Marks the latest lines, up to `included`, that would accompany a question.
-pub fn show(ui: &mut Ui, captions: &mut Captions, included: &mut usize) {
+/// Marks the lines that would accompany a question.
+pub fn show(ui: &mut Ui, captions: &mut Captions, included: &mut Included, listen: &mut bool) {
     titled_toggle(
         ui,
         "Computer audio",
         &mut captions.enabled,
-        "Transcribe what the computer plays, such as a video",
+        "Transcribe what the computer plays, such as a video, and what you say meanwhile",
         |_| {},
     );
-    let sent = captions.lines.len() - captions.context_start(*included);
+    let sent = captions.sent(*included).count();
     status(ui, captions, sent);
-    included_slider(ui, included);
+    if let Some(error) = &captions.save_error {
+        ui.label(RichText::new(error).size(12.0).color(ERROR));
+    }
+    included_slider(ui, &mut included.lines);
+    ui.checkbox(listen, RichText::new("Listen to me").size(14.0))
+        .on_hover_text(
+            "Write down what you say here too, even while asleep. When off, your questions are still answered",
+        );
+    ui.checkbox(
+        &mut included.own,
+        RichText::new("Include what I say").size(14.0),
+    )
+    .on_hover_text(
+        "Send your own lines along with each question too, such as for a report about a meeting. They are \
+         shown and saved either way",
+    );
     ui.add_space(8.0);
 
     if captions.lines.is_empty() {
@@ -41,7 +57,8 @@ pub fn show(ui: &mut Ui, captions: &mut Captions, included: &mut usize) {
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             for (index, caption) in captions.lines.iter().enumerate() {
-                caption_row(ui, caption, index >= sent_from);
+                let sent = index >= sent_from && included.allows(caption);
+                caption_row(ui, caption, sent);
             }
         });
 }
@@ -67,6 +84,16 @@ fn status(ui: &mut Ui, captions: &mut Captions, sent: usize) {
             if clear.clicked() {
                 captions.lines.clear();
             }
+            let save = ui
+                .add(Button::new(RichText::new("Save").size(12.0)))
+                .on_hover_text(
+                    "Save all of this text, not only the lines included in prompts, in \
+                     Documents\\BrunoLLM and show the file",
+                );
+            if save.clicked() {
+                let saved = caption_file::save(captions);
+                captions.save_error = saved.err().map(|error| format!("{error:#}"));
+            }
         });
     });
 }
@@ -77,6 +104,7 @@ fn included_slider(ui: &mut Ui, included: &mut usize) {
         ui.spacing_mut().slider_width = 90.0;
         ui.add(
             Slider::new(included, 0..=MAX_CONTEXT_LINES)
+                .logarithmic(true)
                 .suffix(" lines")
                 .trailing_fill(true),
         )
@@ -104,6 +132,9 @@ fn caption_text(caption: &Caption) -> LayoutJob {
     let mut job = LayoutJob::default();
     let time = caption.at.format("%H:%M:%S  ").to_string();
     append(&mut job, &time, 12.0, MUTED);
+    if caption.speaker == Speaker::User {
+        append(&mut job, "You: ", TEXT_SIZE, ACCENT);
+    }
     append(&mut job, &caption.text, TEXT_SIZE, TEXT);
     job
 }

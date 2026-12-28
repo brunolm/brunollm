@@ -43,7 +43,8 @@ Say a command on its own: "How much sleep do I need?" is a question. The control
 
 The app starts asleep, because everything said near the microphone while it is awake is sent to the chosen AI.
 While asleep or muted the microphone stays open to hear those commands, but nothing leaves the computer and nothing is
-kept.
+kept. The one exception is what you say while asleep with "Computer audio" and "Listen to me" on: it is added to that transcript, and
+is sent with your next question if "Include what I say" is on.
 
 If you pause and then go on before the answer starts, both parts become one question. You can also talk over
 an answer to ask something else; it goes quiet once you have talked for about two seconds. Headphones make this, and watching videos, more reliable.
@@ -66,11 +67,21 @@ next time it opens. An app that was closed while turned down is turned back up w
 
 Turn on the switch in the "Computer audio" panel. Whatever the computer plays is transcribed there, usually a
 few seconds behind, and sent along with your questions: "What did they just say about the price?" Turning it
-off stops both. Clear empties the transcript. It is never saved to disk, but answers about it are part of the
-conversation. The gear button hides the panel.
+off stops both. Clear empties the transcript. It is saved to disk only when you press Save, but answers about it are
+part of the conversation. The gear button hides the panel.
 
-"Include last" sets how many of the latest lines (0 to 500) are sent with each question, and a dot marks those
-lines. More than 40,000 characters, about 45 minutes of talking, are never sent.
+What you say while it is on appears there too, marked "You", and is saved with the rest. It is still answered
+as usual. "Include what I say" also sends those lines with your questions, for example to get a report about a meeting
+that you spoke in. It is off at first, and remembered. What you say while asleep is added too, but
+not answered. Commands, and anything said while muted, are not added. Turn off "Listen to me" to keep everything you
+say out of the transcript; your questions are still answered. It is on at first, and remembered.
+
+Save writes the whole transcript with its times, up to the latest 5,000 lines, to a text file in `Documents\BrunoLLM`
+and shows it in File Explorer. It saves the text, not the sound.
+
+"Include last" sets how many of the latest lines (0 to 5,000) are sent with each question, and a dot marks those
+lines. More than 300,000 characters are never sent. Sending thousands of lines makes answers slower and uses up
+more of your plan.
 
 It covers sound from every program except BrunoLLM itself, in English.
 
@@ -181,6 +192,9 @@ voice adds about a second to loading. Only clone voices you have permission to u
 
 "Voice speed" sets how fast they talk, from half to double, without changing the pitch. Well above normal
 speed, sentences start a little later, because speech is made only slightly faster than it is spoken.
+
+"Voice volume" sets how loud they talk, from silent to full, without changing other apps. Both work while an answer is
+being read.
 
 ## Testing without a microphone
 

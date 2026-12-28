@@ -156,7 +156,15 @@ impl eframe::App for App {
                     drop(recording);
                     ui.add_space(24.0);
                     let mut captions = self.computer.captions();
-                    caption_panel::show(ui, &mut captions, &mut state.settings.caption_lines);
+                    let mut included = state.settings.included_captions();
+                    caption_panel::show(
+                        ui,
+                        &mut captions,
+                        &mut included,
+                        &mut state.settings.caption_listen,
+                    );
+                    state.settings.caption_lines = included.lines;
+                    state.settings.caption_own_lines = included.own;
                 });
         }
         // Kept in a strip of their own, so that they never cover any text.
@@ -184,6 +192,7 @@ impl eframe::App for App {
         let settings = state.settings.clone();
         drop(state);
         self.assistant.set_voice_speed(settings.voice_speed);
+        self.assistant.set_voice_volume(settings.voice_volume);
         self.keep_on_top(ui, settings.always_on_top);
         self.save_settings(ui, settings);
 
@@ -301,6 +310,7 @@ fn settings_row(ui: &mut Ui, settings: &mut Settings, voices: &[Sample], error: 
     const ROW_HEIGHT: f32 = 32.0;
     let mut provider = settings.provider;
     let mut speed = settings.voice_speed;
+    let mut volume = settings.voice_volume;
     let mut voice = settings.voice.clone();
     let providers = Provider::ALL.map(|provider| (provider, provider.label()));
     let choice = settings.choice();
@@ -332,11 +342,14 @@ fn settings_row(ui: &mut Ui, settings: &mut Settings, voices: &[Sample], error: 
                     ui.add_space(12.0);
                 }
                 speed_slider(ui, &mut speed);
+                ui.add_space(12.0);
+                volume_slider(ui, &mut volume);
             },
         ],
     );
     settings.provider = provider;
     settings.voice_speed = speed;
+    settings.voice_volume = volume;
     settings.voice = voice;
     if let Some(error) = error {
         ui.label(RichText::new(error).color(ERROR));
@@ -371,6 +384,18 @@ fn speed_slider(ui: &mut Ui, speed: &mut f32) {
     ui.add(slider).on_hover_text(
         "How fast answers are read out. 1.00× is normal. Works while it is talking.",
     );
+}
+
+fn volume_slider(ui: &mut Ui, volume: &mut f32) {
+    ui.label(RichText::new("Voice volume").size(14.0));
+    ui.spacing_mut().slider_width = 90.0;
+    let slider = Slider::new(volume, 0.0..=1.0)
+        .step_by(0.05)
+        .custom_formatter(|volume, _| format!("{:.0}%", volume * 100.0))
+        .custom_parser(|text| Some(text.trim_end_matches('%').trim().parse::<f64>().ok()? / 100.0))
+        .trailing_fill(true);
+    ui.add(slider)
+        .on_hover_text("How loud answers are read out. Works while it is talking.");
 }
 
 fn picker<T: Clone + PartialEq>(
