@@ -7,6 +7,7 @@ pub enum Action {
     WriteDown(String),
     Reset,
     Stop,
+    Cancel,
     Sleep,
     Wake,
     Mute(bool),
@@ -83,6 +84,7 @@ impl Session {
             }
             Some(Command::Reset) => Some(Action::Reset),
             Some(Command::Stop) => Some(Action::Stop),
+            Some(Command::Cancel) => Some(Action::Cancel),
             Some(Command::Transcribe(on)) => Some(Action::Transcribe(on)),
             Some(Command::Watch(on)) => Some(Action::Watch(on)),
             Some(Command::Focus(on)) => Some(Action::Focus(on)),
@@ -122,6 +124,7 @@ mod tests {
         assert_eq!(session.hear("Wake up"), None);
         assert_eq!(session.hear("Focus"), Some(Action::Focus(true)));
         assert_eq!(session.hear("Stop"), Some(Action::Stop));
+        assert_eq!(session.hear("Cancel"), Some(Action::Cancel));
         assert_eq!(session.hear("Reset"), Some(Action::Reset));
 
         assert_eq!(session.hear("Sleep."), Some(Action::Sleep));

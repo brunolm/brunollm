@@ -14,6 +14,8 @@ const GROUPS: [Group; 4] = [
             ("Wake up", "start listening"),
             ("Sleep", "stop listening"),
             ("Mute / unmute", "your mic"),
+            ("OK, go", "send, if Auto send is off"),
+            ("Cancel", "discard what you said"),
             ("Stop", "stop answering"),
             ("Reset", "start a new one"),
         ],

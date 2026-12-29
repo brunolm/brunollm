@@ -18,6 +18,7 @@ mod control;
 mod conversation;
 mod conversation_view;
 mod copy_button;
+mod draft;
 mod focus;
 mod help;
 mod history;
@@ -26,6 +27,8 @@ mod listener;
 mod phrases;
 mod playback;
 mod process;
+mod programs;
+mod programs_panel;
 mod screen;
 mod screen_capture;
 mod screen_panel;
@@ -51,6 +54,17 @@ use audio::Source;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|flag| flag == programs::START_FLAG) {
+        match programs::order(args) {
+            Ok(started) => println!("{started}"),
+            Err(error) => {
+                println!("{error:#}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     let source = source_from_args();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

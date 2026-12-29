@@ -184,6 +184,7 @@ fn interject(session: Arc<OnceLock<String>>) -> Format {
     Format {
         encode: Box::new(encode),
         confirms: false,
+        interrupt: None,
     }
 }
 
@@ -320,6 +321,7 @@ mod tests {
             screen: Vec::new(),
             control,
             full_access,
+            running: Vec::new(),
             provider: Provider::Grok,
             choice: Choice::default_for(Provider::Grok),
         };
@@ -376,6 +378,7 @@ mod tests {
             screen: vec![shot(false), shot(true)],
             control: true,
             full_access: false,
+            running: Vec::new(),
             provider: Provider::Grok,
             choice: Choice::default_for(Provider::Grok),
         };

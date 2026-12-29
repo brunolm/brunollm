@@ -18,9 +18,27 @@ pub enum Progress {
     Stopped,
 }
 
+/// Whether the AI has read something that was added to its question.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Receipt {
+    Queued,
+    /// The AI was told to end its current step and read this.
+    Hurried,
+    Read,
+    /// This AI does not tell.
+    Unknown,
+}
+
+pub struct Addition {
+    pub text: String,
+    pub receipt: Receipt,
+}
+
 pub struct Exchange {
     pub id: u64,
     pub question: String,
+    /// What the user said while the AI was working. Becomes part of the question once saved.
+    pub additions: Vec<Addition>,
     pub answer: String,
     /// Which AI is answering.
     pub answered_by: String,
@@ -35,6 +53,14 @@ impl Exchange {
     /// How long the answer took, or has been taking so far.
     pub fn time_taken(&self) -> Duration {
         self.ended.unwrap_or_else(Instant::now) - self.began
+    }
+
+    fn full_question(&self) -> String {
+        let additions = self.additions.iter().map(|addition| addition.text.as_str());
+        let parts: Vec<_> = std::iter::once(self.question.as_str())
+            .chain(additions)
+            .collect();
+        parts.join("\n")
     }
 
     fn end(&mut self, progress: Progress) {
@@ -95,6 +121,7 @@ impl Conversation {
         self.exchanges.push(Exchange {
             id,
             question,
+            additions: Vec::new(),
             answer: String::new(),
             answered_by,
             progress: Progress::Answering,
@@ -116,10 +143,36 @@ impl Conversation {
 
     /// Adds what the user said while the AI was working. Does nothing if the answer was stopped or the
     /// conversation was reset in the meantime.
-    pub fn add_to_question(&mut self, id: u64, text: &str) {
+    pub fn add_to_question(&mut self, id: u64, text: &str, receipt: Receipt) {
         if let Some(exchange) = self.find_answering(id) {
-            exchange.question.push('\n');
-            exchange.question.push_str(text);
+            exchange.additions.push(Addition {
+                text: text.to_owned(),
+                receipt,
+            });
+        }
+    }
+
+    /// Notes that the AI was told to read everything that is waiting right away.
+    pub fn mark_hurried(&mut self, id: u64) {
+        let Some(exchange) = self.find_answering(id) else {
+            return;
+        };
+        for addition in &mut exchange.additions {
+            if addition.receipt == Receipt::Queued {
+                addition.receipt = Receipt::Hurried;
+            }
+        }
+    }
+
+    /// Notes that the AI has read every addition in `text`.
+    pub fn mark_read(&mut self, id: u64, text: &str) {
+        let Some(exchange) = self.find_answering(id) else {
+            return;
+        };
+        for addition in &mut exchange.additions {
+            if text.contains(&addition.text) {
+                addition.receipt = Receipt::Read;
+            }
         }
     }
 
@@ -171,7 +224,7 @@ impl Conversation {
                 }
         })?;
         self.save();
-        Some(latest.question)
+        Some(latest.full_question())
     }
 
     pub fn is_answering(&self) -> bool {
@@ -205,7 +258,13 @@ impl Conversation {
                     || exchange.progress == Progress::Stopped && !exchange.answer.is_empty()
             })
             .rev()
-            .map(|exchange| format!("User: {}\nYou: {}\n", exchange.question, exchange.answer))
+            .map(|exchange| {
+                format!(
+                    "User: {}\nYou: {}\n",
+                    exchange.full_question(),
+                    exchange.answer
+                )
+            })
             .take_while(|text| {
                 let fits = text.len() <= remaining;
                 remaining = remaining.saturating_sub(text.len());
@@ -249,7 +308,7 @@ impl Conversation {
         let saved = self
             .answered()
             .map(|exchange| SavedExchange {
-                question: exchange.question.clone(),
+                question: exchange.full_question(),
                 answer: exchange.answer.clone(),
                 answered_by: exchange.answered_by.clone(),
             })
@@ -390,7 +449,7 @@ mod tests {
         assert!(!conversation.is_working_on(id));
         conversation.add_step(id, "Searching".into());
         assert!(conversation.is_working_on(id));
-        conversation.add_to_question(id, "Under 1000 dollars");
+        conversation.add_to_question(id, "Under 1000 dollars", Receipt::Queued);
         conversation.append(id, "This one.");
         conversation.finish(id, Ok(()));
 
@@ -400,6 +459,19 @@ mod tests {
             "User: Find a laptop\nUnder 1000 dollars\nYou: This one.\n"
         );
         assert_eq!(conversation.withdraw(id), None);
+    }
+
+    #[test]
+    fn shows_which_additions_were_read() {
+        let mut conversation = Conversation::unsaved();
+        let id = conversation.begin("Find a laptop".into(), "AI".into());
+        conversation.add_to_question(id, "Under 1000 dollars", Receipt::Queued);
+        conversation.add_to_question(id, "And light", Receipt::Queued);
+        conversation.mark_read(id, "Under 1000 dollars");
+
+        let additions = &conversation.exchanges()[0].additions;
+        let receipts: Vec<_> = additions.iter().map(|addition| addition.receipt).collect();
+        assert_eq!(receipts, [Receipt::Read, Receipt::Queued]);
     }
 
     #[test]

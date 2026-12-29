@@ -10,7 +10,7 @@ use win32job::{ExtendedLimitInfo, Job};
 /// A helper program that never outlives the app: Windows kills it when the job closes, even after a crash.
 pub struct Helper {
     pub child: Child,
-    _job: Job,
+    job: Job,
 }
 
 impl Helper {
@@ -19,7 +19,13 @@ impl Helper {
         let job = Job::create_with_limit_info(ExtendedLimitInfo::new().limit_kill_on_job_close())?;
         let child = command.spawn()?;
         job.assign_process(child.as_raw_handle() as isize)?;
-        Ok(Self { child, _job: job })
+        Ok(Self { child, job })
+    }
+
+    /// Everything that is still running, including what the program itself started.
+    pub fn process_ids(&self) -> Vec<u32> {
+        let ids = self.job.query_process_id_list().unwrap_or_default();
+        ids.into_iter().map(|id| id as u32).collect()
     }
 
     pub fn is_running(&mut self) -> bool {

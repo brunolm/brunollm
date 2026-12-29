@@ -10,6 +10,8 @@ pub(super) struct Format {
     pub encode: Encode,
     /// Whether the tool says when the AI has read a message. The others only finish once it has read them all.
     pub confirms: bool,
+    /// Ends the current step, so that the AI reads what is waiting right away, if the tool can do that.
+    pub interrupt: Option<String>,
 }
 
 /// Lets another thread add to a question while the AI is working on it.
@@ -24,6 +26,8 @@ struct State {
     format: Option<Format>,
     /// What the AI has not confirmed to have read yet.
     unread: Vec<String>,
+    /// Whether the current step was told to end. A second order would end the step after it too.
+    is_interrupting: bool,
 }
 
 impl Additions {
@@ -46,6 +50,28 @@ impl Additions {
         true
     }
 
+    /// Whether it will become known when the AI has read an addition.
+    pub fn confirms(&self) -> bool {
+        self.lock()
+            .format
+            .as_ref()
+            .is_some_and(|format| format.confirms)
+    }
+
+    /// Makes the AI read what is waiting now, at the cost of its current step. Returns whether it will.
+    pub fn hurry(&self) -> bool {
+        let mut state = self.lock();
+        if state.unread.is_empty() || state.is_interrupting {
+            return false;
+        }
+        let interrupt = state
+            .format
+            .as_ref()
+            .and_then(|format| format.interrupt.clone());
+        state.is_interrupting = interrupt.is_some_and(|interrupt| state.write(&interrupt));
+        state.is_interrupting
+    }
+
     pub(super) fn open(&self, stdin: Option<ChildStdin>, format: Option<Format>) {
         let mut state = self.lock();
         state.stdin = stdin;
@@ -61,6 +87,17 @@ impl Additions {
         self.lock()
             .unread
             .retain(|unread| !text.contains(unread.as_str()));
+    }
+
+    /// Call it when the AI has ended its step early. Returns false if it goes on, because something is waiting.
+    pub(super) fn finish_interrupted(&self) -> bool {
+        let mut state = self.lock();
+        state.is_interrupting = false;
+        if state.unread.is_empty() {
+            *state = State::default();
+            return true;
+        }
+        false
     }
 
     /// Call it when the AI has answered. Returns false if another answer follows, because something came too
@@ -105,6 +142,7 @@ mod tests {
         let format = Format {
             encode: Box::new(|text| Some(format!("{text}\n"))),
             confirms: true,
+            interrupt: Some("interrupt\n".into()),
         };
         additions.open(program.child.stdin.take(), Some(format));
         program
@@ -117,6 +155,21 @@ mod tests {
         let _program = open(&additions);
         assert!(additions.finish());
         assert!(!additions.add("Too late"));
+    }
+
+    #[test]
+    fn interrupts_once_and_only_for_something_unread() {
+        let additions = Additions::default();
+        let _program = open(&additions);
+        assert!(!additions.hurry());
+        assert!(additions.add("Also the price"));
+        assert!(additions.hurry());
+        assert!(!additions.hurry());
+
+        assert!(!additions.finish_interrupted());
+        additions.mark_read("Also the price");
+        assert!(!additions.hurry());
+        assert!(additions.finish());
     }
 
     #[test]

@@ -4,6 +4,7 @@ pub enum Command {
     Wake,
     Mute(bool),
     Stop,
+    Cancel,
     Reset,
     Transcribe(bool),
     ClearTranscript,
@@ -20,6 +21,7 @@ impl Command {
             Self::Mute(true) => "mute",
             Self::Mute(false) => "unmute",
             Self::Stop => "stop",
+            Self::Cancel => "cancel",
             Self::Reset => "reset",
             Self::Transcribe(true) => "start transcribing",
             Self::Transcribe(false) => "stop transcribing",
@@ -89,6 +91,7 @@ fn parse_words(words: &[&str]) -> Option<Command> {
         ["mute"] => Some(Command::Mute(true)),
         ["unmute" | "unmuted"] | ["un", "mute"] => Some(Command::Mute(false)),
         ["stop"] | ["stop", "talking"] => Some(Command::Stop),
+        ["cancel"] | ["cancel", "that"] => Some(Command::Cancel),
         ["reset"]
         | ["reset", "conversation"]
         | ["reset", "the", "conversation"]
@@ -130,6 +133,8 @@ mod tests {
             ("Un-mute, please.", Command::Mute(false)),
             ("Stop!", Command::Stop),
             ("Stop talking, please.", Command::Stop),
+            ("Cancel.", Command::Cancel),
+            ("Cancel that, please.", Command::Cancel),
             ("Reset.", Command::Reset),
             ("Start a new conversation.", Command::Reset),
             ("Start transcribing.", Command::Transcribe(true)),
@@ -156,6 +161,8 @@ mod tests {
             "Unmute the video.",
             "How do I stop a Windows service?",
             "Stop signs are red, why?",
+            "How do I cancel my subscription?",
+            "Cancel my meeting.",
             "How do I reset my router?",
             "When did people start watching television?",
             "How do I focus better?",

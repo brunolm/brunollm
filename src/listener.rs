@@ -13,11 +13,14 @@ use crate::computer::Computer;
 use crate::history::History;
 use crate::speech::{Pauses, SAMPLE_RATE, SpeechEngine, VAD_WINDOW, rms};
 
-/// A shorter pause gets answers sooner, but cuts off people who pause mid-sentence.
+/// Short, so that commands are obeyed and words are shown soon. Sending waits for longer.
 const PAUSES: Pauses = Pauses {
     end_of_speech_seconds: 0.7,
     max_utterance_seconds: 30.0,
 };
+/// How long a pause sends a question. A shorter one gets answers sooner, but cuts off people who pause
+/// mid-sentence.
+const SEND_AFTER: usize = SAMPLE_RATE as usize * 3 / 2;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const STALLED_AFTER: Duration = Duration::from_secs(5);
 /// The voice detector reports speech slightly late, which clips the first consonant and turns
@@ -82,6 +85,7 @@ fn listen(
     let mut history = History::new(HISTORY);
     let mut next_stop_check = 0;
     let mut talking_since = None;
+    let mut speech_end = 0;
     loop {
         let chunk = capture
             .chunks
@@ -127,6 +131,11 @@ fn listen(
             detector.pop();
             let computer_said = transcribe_computer(engine, computer, started, ended)?;
             assistant.hear(&transcript, &computer_said, started);
+            speech_end = to;
+        }
+        // Counted in samples, because audio that arrived during a transcription is not checked for speech yet.
+        if !detector.detected() && history.end().saturating_sub(speech_end) >= SEND_AFTER {
+            assistant.send_after_pause();
         }
         // Released only now, so that an answer cannot start while the last words are being transcribed.
         assistant.hold_voice(detector.detected());

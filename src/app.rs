@@ -18,6 +18,8 @@ use crate::help;
 use crate::icon_button::{Icon, icon_button};
 use crate::listener;
 use crate::process::data_folder;
+use crate::programs::Programs;
+use crate::programs_panel;
 use crate::screen::Screen;
 use crate::screen_panel;
 use crate::settings::{Provider, SPEEDS, Settings};
@@ -36,6 +38,7 @@ pub struct App {
     computer: Arc<Computer>,
     screen: Arc<Screen>,
     focus: Arc<Focus>,
+    programs: Arc<Programs>,
     voices: Vec<Sample>,
     saved_settings: Settings,
     settings_error: Option<String>,
@@ -49,6 +52,7 @@ enum Click {
     SetMuted(bool),
     Stop,
     Reset,
+    SendNow,
 }
 
 impl App {
@@ -64,6 +68,7 @@ impl App {
         let focus = Focus::start(saved_file(&source, "volumes.json"));
         let computer = Arc::new(Computer::new(Arc::clone(&focus)));
         let screen = Screen::start();
+        let programs = Programs::listen();
         let assistant = Assistant::new(
             cc.egui_ctx.clone(),
             open_conversation(&source),
@@ -72,6 +77,7 @@ impl App {
             Arc::clone(&computer),
             Arc::clone(&screen),
             Arc::clone(&focus),
+            Arc::clone(&programs),
         );
         listener::spawn(
             Arc::clone(&assistant),
@@ -84,6 +90,7 @@ impl App {
             computer,
             screen,
             focus,
+            programs,
             voices,
             saved_settings: settings,
             settings_error: None,
@@ -149,6 +156,14 @@ impl eframe::App for App {
                         clicked = Some(Click::Stop);
                     }
                     ui.add_space(18.0);
+                    // Placed before the transcript, which takes all the height that is left.
+                    Panel::bottom("running")
+                        .frame(Frame::new().inner_margin(Margin {
+                            top: 14,
+                            ..Margin::ZERO
+                        }))
+                        .resizable(false)
+                        .show(ui, |ui| programs_panel::show(ui, &self.programs));
                     let mut recording = self.screen.recording();
                     let saves_pictures = state.settings.provider.saves_pictures();
                     let included = &mut state.settings.screen_pictures;
@@ -187,7 +202,9 @@ impl eframe::App for App {
                 .show(ui, help::show);
         }
         CentralPanel::default().frame(panel).show(ui, |ui| {
-            conversation_view::show(ui, state.conversation.exchanges())
+            if conversation_view::show(ui, state.conversation.exchanges()) {
+                clicked = Some(Click::SendNow);
+            }
         });
         let settings = state.settings.clone();
         drop(state);
@@ -201,12 +218,14 @@ impl eframe::App for App {
             Some(Click::SetMuted(muted)) => self.assistant.set_muted(muted),
             Some(Click::Stop) => self.assistant.stop(),
             Some(Click::Reset) => self.assistant.reset(),
+            Some(Click::SendNow) => self.assistant.send_now(),
             None => {}
         }
     }
 
     fn on_exit(&mut self) {
         self.focus.close();
+        self.programs.close_all();
     }
 }
 
@@ -259,6 +278,21 @@ fn header(ui: &mut Ui, state: &mut State, focus: &Focus, speaking: bool) -> Opti
             }
             ui.add_sized([50.0, 40.0], Label::new(RichText::new("Mute").size(15.0)));
 
+            let auto_send = &mut state.settings.auto_send;
+            let hint = if *auto_send {
+                "Sends what you said after 1.5 seconds of silence. Turn off to wait for “OK, go”"
+            } else {
+                "Waits for “OK, go”. Turn on to send what you said once you pause"
+            };
+            let send = toggle(ui, *auto_send, "Auto send", ACCENT, BORDER).on_hover_text(hint);
+            if send.clicked() {
+                *auto_send = !*auto_send;
+            }
+            ui.add_sized(
+                [76.0, 40.0],
+                Label::new(RichText::new("Auto send").size(15.0)),
+            );
+
             let has_conversation = !state.conversation.exchanges().is_empty();
             let reset = ui
                 .add_enabled(
@@ -269,13 +303,13 @@ fn header(ui: &mut Ui, state: &mut State, focus: &Focus, speaking: bool) -> Opti
             if reset.clicked() {
                 clicked = Some(Click::Reset);
             }
-            let busy = speaking || state.conversation.is_answering();
+            let busy = speaking || state.conversation.is_answering() || !state.draft.is_empty();
             let stop = ui
                 .add_enabled(
                     busy,
                     secondary_button((ButtonIcon::Stop.atom(), button_text("Stop"))),
                 )
-                .on_hover_text("Stop answering and talking");
+                .on_hover_text("Stop answering and talking, and discard what was not sent yet");
             if stop.clicked() {
                 clicked = Some(Click::Stop);
             }
@@ -446,6 +480,9 @@ fn status(state: &State) -> (&'static str, Color32) {
     if state.session.is_muted() {
         return ("Muted. Say “unmute” to go on talking", ERROR);
     }
+    if !state.settings.auto_send {
+        return ("Listening. Say “OK, go” to send", ACCENT_TEXT);
+    }
     (
         "Listening. Just talk, and say “sleep” when you are done",
         ACCENT_TEXT,
@@ -521,6 +558,10 @@ fn microphone_bar(ui: &mut Ui, state: &State) {
     caption(ui, &format!("Microphone: {device}"));
     if !state.last_heard.is_empty() {
         caption(ui, &format!("Heard: {}", state.last_heard));
+    }
+    if !state.draft.is_empty() {
+        let draft = format!("Not sent yet: {}", state.draft.text());
+        ui.label(RichText::new(draft).size(12.0).color(ACCENT_TEXT));
     }
 }
 

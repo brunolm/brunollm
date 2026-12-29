@@ -5,26 +5,39 @@ use eframe::egui::{Atom, Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, vec2
 const SIZE: f32 = 14.0;
 const LINE: f32 = 1.5;
 
-/// The small pictures beside the text of buttons, drawn by hand because the fonts have no matching set.
+/// The small pictures on buttons, drawn by hand because the fonts have no matching set.
 #[derive(Clone, Copy)]
 pub enum ButtonIcon {
     Focus,
     Pin,
     Stop,
     Reset,
+    Close,
+    Power,
 }
 
 impl ButtonIcon {
-    /// Goes before a button's text, in the same color.
+    /// In the color of the button's text.
     pub fn atom(self) -> Atom<'static> {
+        self.paint(None)
+    }
+
+    pub fn colored_atom(self, color: Color32) -> Atom<'static> {
+        self.paint(Some(color))
+    }
+
+    fn paint(self, color: Option<Color32>) -> Atom<'static> {
         Atom::paint(Vec2::splat(SIZE), move |ui, args| {
             let draw = match self {
                 Self::Focus => draw_target,
                 Self::Pin => draw_pin,
                 Self::Stop => draw_square,
                 Self::Reset => draw_circular_arrow,
+                Self::Close => draw_cross,
+                Self::Power => draw_power,
             };
-            draw(ui.painter(), args.rect.center(), args.fallback_text_color);
+            let color = color.unwrap_or(args.fallback_text_color);
+            draw(ui.painter(), args.rect.center(), color);
         })
     }
 }
@@ -73,4 +86,27 @@ fn draw_circular_arrow(painter: &Painter, center: Pos2, color: Color32) {
         top + vec2(0.5, 3.0),
     ];
     painter.add(Shape::convex_polygon(head, color, Stroke::NONE));
+}
+
+fn draw_cross(painter: &Painter, center: Pos2, color: Color32) {
+    const REACH: f32 = 4.5;
+    let stroke = Stroke::new(LINE, color);
+    for corner in [vec2(REACH, REACH), vec2(REACH, -REACH)] {
+        painter.line_segment([center - corner, center + corner], stroke);
+    }
+}
+
+fn draw_power(painter: &Painter, center: Pos2, color: Color32) {
+    const RADIUS: f32 = 5.0;
+    const SEGMENTS: u8 = 24;
+    const GAP: f32 = TAU * 0.2;
+    let stroke = Stroke::new(LINE, color);
+    let arc = (0..=SEGMENTS)
+        .map(|step| {
+            let part = f32::from(step) / f32::from(SEGMENTS);
+            center + RADIUS * Vec2::angled(-FRAC_PI_2 + GAP / 2.0 + (TAU - GAP) * part)
+        })
+        .collect();
+    painter.add(Shape::line(arc, stroke));
+    painter.line_segment([center - vec2(0.0, 6.5), center], stroke);
 }

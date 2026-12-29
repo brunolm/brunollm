@@ -209,6 +209,8 @@ pub struct Settings {
     pub voice_volume: f32,
     /// Whether the window stays above all others.
     pub always_on_top: bool,
+    /// Whether a pause sends a question. Otherwise it waits for "OK, go".
+    pub auto_send: bool,
     pub provider: Provider,
     /// Whether Claude and Grok have everything that they have in their own apps.
     pub full_access: bool,
@@ -232,6 +234,7 @@ impl Default for Settings {
             voice_speed: 1.0,
             voice_volume: 1.0,
             always_on_top: false,
+            auto_send: true,
             provider: Provider::default(),
             full_access: true,
             caption_lines: 200,

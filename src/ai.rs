@@ -16,6 +16,7 @@ use crate::cancellation::Cancellation;
 use crate::closeups;
 use crate::control;
 use crate::process::Helper;
+use crate::programs::{self, Running};
 use crate::screen::Shot;
 use crate::settings::{Choice, Provider};
 
@@ -31,6 +32,8 @@ pub struct Request {
     pub control: bool,
     /// Whether Claude and Grok have everything that they have in their own apps. ChatGPT ignores this.
     pub full_access: bool,
+    /// What the AI started earlier and is still running.
+    pub running: Vec<Running>,
     pub provider: Provider,
     pub choice: Choice,
 }
@@ -61,6 +64,8 @@ pub enum Update<'a> {
     Text(&'a str),
     /// What the AI is doing, in a few words.
     Step(String),
+    /// The AI has read the additions in this text.
+    Read(&'a str),
 }
 
 #[derive(Debug, PartialEq)]
@@ -70,6 +75,8 @@ enum Event {
     Reply(String),
     /// The AI has read the additions in this text.
     Read(String),
+    /// A step was ended early, so that the AI reads the additions.
+    Interrupted,
     Finished(Result<(), String>),
 }
 
@@ -124,6 +131,10 @@ pub fn ask(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
+    if request.full_access && provider.supports_full_access() {
+        programs::allow_starting(&mut command)?;
+    }
+
     let name = provider.label();
     let mut program = Helper::spawn(&mut command).with_context(|| {
         format!(
@@ -159,8 +170,16 @@ pub fn ask(
             Some(Event::Reply(reply)) => additions.reply(&reply),
             Some(Event::Read(text)) => {
                 additions.mark_read(&text);
+                on_update(Update::Read(&text));
                 // Keeps what is said about it apart from what was said before.
                 on_update(Update::Text("\n"));
+            }
+            Some(Event::Interrupted) => {
+                on_update(Update::Text("\n"));
+                if additions.finish_interrupted() {
+                    outcome = Some(Ok(()));
+                    break;
+                }
             }
             // Keeps the next answer apart from this one.
             Some(Event::Finished(Ok(()))) if !additions.finish() => on_update(Update::Text("\n")),
@@ -222,10 +241,22 @@ const FULL_ACCESS: &str = "You have the user's own setup of your app: their inst
      posting, buying, deleting, or pushing, stop, say exactly what you are about to do, and wait for the \
      user's next message to agree. You start over with each message and remember only what was said out \
      loud, so include what you will need in order to go on. Nobody can click a permission prompt; if \
-     something is refused, say so and do not work around it.";
+     something is refused, say so and do not work around it.\n\
+     Everything you start is ended as soon as you finish answering, even in the background or with \
+     Start-Process. Start whatever has to stay open, such as an app, a browser window, or a local server, \
+     through BrunoLLM, from PowerShell: & $env:BRUNOLLM_APP --start 'Short name' 'C:\\full\\path.exe' \
+     'argument' | Out-String. It prints the process ID or an error. Then check that it works. Use \
+     cmd.exe /c for scripts. Command-line programs run without a window. The user sees the name in a list, \
+     can close it there, and it closes along with BrunoLLM, so never start anything in a way that avoids \
+     the list. A browser that is already open takes over new windows, which are then not in the list; give \
+     it its own --user-data-dir if the user should be able to close it there. Run everything else \
+     normally, so that it ends with you.";
 
 const ADDITIONS: &str = "The user may say more while you work. Take it into account from then on without \
-     starting over. If you have already answered by then, say only what is new.";
+     starting over. If you have already answered by then, say only what is new.\n\
+     If a step is interrupted while you work and a message follows, the user only wanted you to read that \
+     message at once. Never stop or ask because of it: take the message into account and go on with \
+     everything else, checking what the interrupted step already did and repeating it if it is still needed.";
 
 const NO_CONTROL: &str = "The mouse and keyboard are off. If the user asks for something that needs them, \
      tell them to turn on Control computer in the app.";
@@ -280,6 +311,18 @@ fn describe(screen: &[Shot]) -> String {
     screen.iter().enumerate().map(describe).collect()
 }
 
+fn describe_running(running: &[Running]) -> String {
+    let programs: Vec<_> = running
+        .iter()
+        .map(|program| format!("{} (process {})", program.name, program.id))
+        .collect();
+    format!(
+        "You started these earlier, and they are still running: {}. To close one, end its process and those \
+         it started.",
+        programs.join(", ")
+    )
+}
+
 fn instructions(request: &Request) -> String {
     let full_access = request.full_access && request.provider.supports_full_access();
     let aiming = if aims_with_pictures(request) {
@@ -293,6 +336,11 @@ fn instructions(request: &Request) -> String {
         (true, false) => format!("{FULL_ACCESS} {NO_CONTROL}"),
         (false, true) => control,
         (false, false) => NO_TOOLS.to_owned(),
+    };
+    let abilities = if full_access && !request.running.is_empty() {
+        format!("{abilities}\n\n{}", describe_running(&request.running))
+    } else {
+        abilities
     };
     let abilities = if request.has_tools() {
         format!("{abilities}\n\n{ADDITIONS}")
@@ -337,6 +385,7 @@ mod tests {
             screen: Vec::new(),
             control: false,
             full_access: false,
+            running: Vec::new(),
             provider,
             choice: Choice::default_for(provider),
         }
@@ -570,13 +619,15 @@ mod tests {
     }
 
     /// Adds to a question once the AI works on it, or once it has begun to answer.
-    fn answer_with_addition(provider: Provider, too_late: bool) -> String {
+    fn answer_with_addition(provider: Provider, too_late: bool, hurry: bool) -> String {
         let question = "Run the shell command `sleep 3` once and nothing else. Then name the capital of \
                         France, and tell a story about a boat in about 100 words.";
         let mut request = request(provider, question);
         request.full_access = true;
         let additions = Additions::default();
+        let began = std::time::Instant::now();
         let (mut answer, mut works, mut added) = (String::new(), false, false);
+        let mut read = false;
         ask(&request, &Cancellation::default(), &additions, |update| {
             let is_answer = match update {
                 Update::Step(_) => {
@@ -587,13 +638,20 @@ mod tests {
                     answer.push_str(text);
                     !text.trim().is_empty()
                 }
+                Update::Read(text) => {
+                    read |= text.contains("capital of Japan");
+                    println!("Read after {:?}", began.elapsed());
+                    false
+                }
             };
             if !added && works && is_answer == too_late {
                 added = additions.add("Also name the capital of Japan.");
                 assert!(added);
+                assert!(!hurry || additions.hurry());
             }
         })
         .unwrap();
+        assert_eq!(read, provider == Provider::Claude);
         answer
     }
 
@@ -602,7 +660,7 @@ mod tests {
     fn additions_become_part_of_the_answer() {
         let answers = [Provider::Claude, Provider::Grok].map(|provider| {
             [false, true].map(|too_late| {
-                let answer = thread::spawn(move || answer_with_addition(provider, too_late));
+                let answer = thread::spawn(move || answer_with_addition(provider, too_late, false));
                 (provider, too_late, answer)
             })
         });
@@ -612,6 +670,14 @@ mod tests {
             assert!(answer.contains("Paris"));
             assert_eq!(answer.matches("Tokyo").count(), 1);
         }
+    }
+
+    #[test]
+    #[ignore = "uses the real accounts"]
+    fn claude_goes_on_after_reading_an_addition_at_once() {
+        let answer = answer_with_addition(Provider::Claude, false, true);
+        println!("{answer}");
+        assert!(answer.contains("Paris") && answer.contains("Tokyo") && answer.contains("boat"));
     }
 
     #[test]

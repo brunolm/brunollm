@@ -9,10 +9,12 @@ use crate::background::Background;
 use crate::cancellation::Cancellation;
 use crate::command::{self, Command};
 use crate::computer::Computer;
-use crate::conversation::Conversation;
+use crate::conversation::{Conversation, Receipt};
+use crate::draft::{self, Draft};
 use crate::focus::Focus;
 use crate::phrases::{self, Deck};
 use crate::playback::Turn;
+use crate::programs::Programs;
 use crate::screen::Screen;
 use crate::sentences::Sentences;
 use crate::session::{Action, Session};
@@ -37,6 +39,7 @@ pub struct State {
     pub input_level: f32,
     pub speech_detected: bool,
     pub last_heard: String,
+    pub draft: Draft,
     pub conversation: Conversation,
     pub voice: voice::Status,
     pub settings: Settings,
@@ -62,11 +65,16 @@ pub struct Assistant {
     computer: Arc<Computer>,
     screen: Arc<Screen>,
     focus: Arc<Focus>,
+    programs: Arc<Programs>,
     /// Questions that may still be being answered.
     running: Mutex<Vec<Weak<Cancellation>>>,
 }
 
 impl Assistant {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "only called once, with parts of different types"
+    )]
     pub fn new(
         ui: egui::Context,
         conversation: Conversation,
@@ -75,6 +83,7 @@ impl Assistant {
         computer: Arc<Computer>,
         screen: Arc<Screen>,
         focus: Arc<Focus>,
+        programs: Arc<Programs>,
     ) -> Arc<Self> {
         let assistant = Arc::new(Self {
             state: Mutex::new(State {
@@ -83,6 +92,7 @@ impl Assistant {
                 input_level: 0.0,
                 speech_detected: false,
                 last_heard: String::new(),
+                draft: Draft::default(),
                 conversation,
                 voice: voice::Status::Loading,
                 settings,
@@ -97,6 +107,7 @@ impl Assistant {
             computer,
             screen,
             focus,
+            programs,
             running: Mutex::default(),
         });
         let listener = Arc::downgrade(&assistant);
@@ -133,10 +144,20 @@ impl Assistant {
     /// Keeps an answer from starting while the user is still talking. A video that the microphone picks up
     /// would otherwise hold it up for as long as it plays.
     pub fn hold_voice(&self, held: bool) {
-        let attentive = self.state().session.is_attentive();
+        let (attentive, drafting, auto_send) = {
+            let state = self.state();
+            (
+                state.session.is_attentive(),
+                !state.draft.is_empty(),
+                state.settings.auto_send,
+            )
+        };
+        // A draft that is about to be sent counts as talking. One that waits for "OK, go" can take minutes.
+        let talking = held || (drafting && auto_send);
         self.voice()
-            .hold(held && attentive && !self.computer.is_playing());
-        if !held || !attentive {
+            .hold(talking && attentive && !self.computer.is_playing());
+        // A voice that gave way stays quiet between the parts of a draft.
+        if !attentive || !(held || drafting) {
             self.voice().pause(false);
         }
     }
@@ -206,6 +227,12 @@ impl Assistant {
         let Some(mut transcript) = transcript::clean(transcript) else {
             return;
         };
+        // "Stop. OK, go" is still an order, not a question.
+        let has_draft = !self.state().draft.is_empty();
+        if !has_draft && let Some(command) = draft::before_go(&transcript).and_then(command::parse)
+        {
+            transcript = command.phrase().to_owned();
+        }
         let over_voice = self
             .voice()
             .last_heard()
@@ -229,14 +256,19 @@ impl Assistant {
             action
         });
         match action {
-            Some(Action::Ask(question)) => {
-                self.ask(question.clone());
-                // Added only now, so that the question is not also in the transcript sent with it.
-                self.write_down(question);
+            Some(Action::Ask(said)) => {
+                let question = self.update(|state| {
+                    let auto_send = state.settings.auto_send;
+                    state.draft.add(&said, auto_send)
+                });
+                if let Some(question) = question {
+                    self.send(question);
+                }
             }
             Some(Action::WriteDown(text)) => self.write_down(text),
             Some(Action::Reset) => self.reset(),
             Some(Action::Stop) => self.stop(),
+            Some(Action::Cancel) => self.cancel(),
             Some(Action::Transcribe(on)) => self.computer.captions().enabled = on,
             Some(Action::Watch(on)) => self.screen.recording().enabled = on,
             Some(Action::Focus(on)) => self.focus.set(on),
@@ -244,6 +276,20 @@ impl Assistant {
             Some(Action::Sleep) => self.fall_asleep(),
             Some(Action::Wake) => self.announce(&self.waking_up),
             Some(Action::Mute(_)) | None => {}
+        }
+    }
+
+    /// Sends what the user said, now that they have paused for long enough, unless it waits for "OK, go".
+    pub fn send_after_pause(self: &Arc<Self>) {
+        let question = {
+            let mut state = self.state();
+            if !state.settings.auto_send {
+                return;
+            }
+            state.draft.take()
+        };
+        if let Some(question) = question {
+            self.send(question);
         }
     }
 
@@ -278,8 +324,41 @@ impl Assistant {
         self.update(|state| {
             state.conversation.stop_answering();
             state.latest_question = None;
+            state.draft.clear();
         });
         self.cancel_running();
+    }
+
+    /// Makes the AI read what the user added now, instead of after its current step.
+    pub fn send_now(&self) {
+        let (id, additions) = {
+            let state = self.state();
+            let Some(latest) = &state.latest_question else {
+                return;
+            };
+            (latest.id, Arc::clone(&latest.additions))
+        };
+        if additions.hurry() {
+            self.update(|state| state.conversation.mark_hurried(id));
+        }
+    }
+
+    /// Discards what was not sent yet. Without any, the question was already sent, so its answer is abandoned.
+    fn cancel(&self) {
+        let had_draft = self.update(|state| {
+            let had_draft = !state.draft.is_empty();
+            state.draft.clear();
+            had_draft
+        });
+        if !had_draft {
+            self.stop();
+        }
+    }
+
+    fn send(self: &Arc<Self>, question: String) {
+        self.ask(question.clone());
+        // Added only now, so that the question is not also in the transcript sent with it.
+        self.write_down(question);
     }
 
     /// Adds what the user said to the transcript of computer audio, unless they turned that off.
@@ -298,7 +377,13 @@ impl Assistant {
             return Some(command.phrase().to_owned());
         }
         let is_echo = self.background.lock().unwrap().is_echo(&transcript);
-        let is_remark = over_voice && command::words(&transcript).len() < MIN_WORDS;
+        let continues_draft = {
+            let state = self.state();
+            !state.draft.is_empty()
+                || (!state.settings.auto_send && draft::before_go(&transcript).is_some())
+        };
+        let is_remark =
+            over_voice && !continues_draft && command::words(&transcript).len() < MIN_WORDS;
         (!is_echo && !is_remark).then_some(transcript)
     }
 
@@ -330,6 +415,7 @@ impl Assistant {
         };
         let screen = self.screen.recording().pick(pictures);
         let computer_audio = self.computer.context(captions);
+        let running = self.programs.running();
         let additions = Arc::new(Additions::default());
         let (id, request, voice) = self.update(|state| {
             state.conversation.stop_answering();
@@ -349,6 +435,7 @@ impl Assistant {
                 screen,
                 control: state.control,
                 full_access: state.settings.full_access,
+                running,
                 provider,
                 choice,
             };
@@ -368,6 +455,10 @@ impl Assistant {
             let result = ai::ask(&request, &cancellation, &additions, |update| {
                 let text = match update {
                     Update::Text(text) => text,
+                    Update::Read(text) => {
+                        assistant.update(|state| state.conversation.mark_read(id, text));
+                        return;
+                    }
                     Update::Step(step) => {
                         assistant.update(|state| state.conversation.add_step(id, step));
                         return;
@@ -399,7 +490,12 @@ impl Assistant {
         };
         let is_added = additions.add(text);
         if is_added {
-            self.update(|state| state.conversation.add_to_question(id, text));
+            let receipt = if additions.confirms() {
+                Receipt::Queued
+            } else {
+                Receipt::Unknown
+            };
+            self.update(|state| state.conversation.add_to_question(id, text, receipt));
         }
         is_added
     }

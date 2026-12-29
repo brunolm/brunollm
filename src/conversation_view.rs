@@ -1,15 +1,16 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    Align, CollapsingHeader, Frame, Id, Label, Layout, Margin, RichText, ScrollArea, Spinner,
-    Stroke, Ui,
+    Align, Button, CollapsingHeader, Frame, Id, Label, Layout, Margin, RichText, ScrollArea,
+    Spinner, Stroke, Ui,
 };
 
-use crate::conversation::{Exchange, Progress};
+use crate::conversation::{Addition, Exchange, Progress, Receipt};
 use crate::copy_button::copy_button;
-use crate::theme::{ACCENT_TEXT, CARD, CARD_BORDER, ERROR, MUTED, RADIUS};
+use crate::theme::{ACCENT, ACCENT_TEXT, CARD, CARD_BORDER, ERROR, MUTED, RADIUS};
 
-pub fn show(ui: &mut Ui, exchanges: &[Exchange]) {
+/// Returns whether the user wants the AI to read what they added right away.
+pub fn show(ui: &mut Ui, exchanges: &[Exchange]) -> bool {
     if exchanges.is_empty() {
         ui.centered_and_justified(|ui| {
             ui.label(
@@ -18,20 +19,23 @@ pub fn show(ui: &mut Ui, exchanges: &[Exchange]) {
                     .color(MUTED),
             );
         });
-        return;
+        return false;
     }
+    let mut send_now = false;
     ScrollArea::vertical()
         .auto_shrink(false)
         .stick_to_bottom(true)
         .show(ui, |ui| {
             for exchange in exchanges {
-                exchange_card(ui, exchange);
+                send_now |= exchange_card(ui, exchange);
                 ui.add_space(12.0);
             }
         });
+    send_now
 }
 
-fn exchange_card(ui: &mut Ui, exchange: &Exchange) {
+fn exchange_card(ui: &mut Ui, exchange: &Exchange) -> bool {
+    let mut send_now = false;
     Frame::new()
         .fill(CARD)
         .stroke(Stroke::new(1.0, CARD_BORDER))
@@ -44,6 +48,9 @@ fn exchange_card(ui: &mut Ui, exchange: &Exchange) {
                     .size(14.0)
                     .color(ACCENT_TEXT),
             );
+            for added in &exchange.additions {
+                send_now |= addition(ui, added, exchange.progress == Progress::Answering);
+            }
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&exchange.answered_by).size(12.0).color(MUTED));
                 if exchange.answer.is_empty() {
@@ -72,6 +79,30 @@ fn exchange_card(ui: &mut Ui, exchange: &Exchange) {
             }
             all_steps(ui, exchange);
         });
+    send_now
+}
+
+/// Something the user added, and whether the AI has read it yet. Returns whether to send it right away.
+fn addition(ui: &mut Ui, addition: &Addition, is_answering: bool) -> bool {
+    let (status, color) = match addition.receipt {
+        Receipt::Queued if is_answering => ("Queued", MUTED),
+        Receipt::Hurried if is_answering => ("Sending", ACCENT),
+        Receipt::Queued | Receipt::Hurried => ("Not read", ERROR),
+        Receipt::Read => ("Read", ACCENT),
+        Receipt::Unknown => ("Sent", MUTED),
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(status).size(12.0).color(color));
+        let can_hurry = is_answering && addition.receipt == Receipt::Queued;
+        let send_now = can_hurry
+            && ui
+                .add(Button::new(RichText::new("Send now").size(12.0)))
+                .on_hover_text("Interrupts the current step, so that the AI reads this right away")
+                .clicked();
+        ui.label(RichText::new(&addition.text).size(14.0).color(ACCENT_TEXT));
+        send_now
+    })
+    .inner
 }
 
 /// Shows that the AI is still busy, for how long, and with what.

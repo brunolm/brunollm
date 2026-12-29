@@ -46,6 +46,7 @@ pub fn call(request: &Request, instructions: &str, prompt: &str) -> Call {
         additions: takes_additions.then(|| Format {
             encode: Box::new(|text| Some(message(json!([{ "type": "text", "text": text }])))),
             confirms: true,
+            interrupt: Some(interrupt()),
         }),
         parse_event: Box::new(move |line| dialog.hear(line)),
     }
@@ -109,6 +110,12 @@ fn message(content: Value) -> String {
     format!("{}\n", json!({ "type": "user", "message": message }))
 }
 
+fn interrupt() -> String {
+    let request = json!({ "subtype": "interrupt" });
+    let order = json!({ "type": "control_request", "request_id": "interrupt", "request": request });
+    format!("{order}\n")
+}
+
 #[derive(Default)]
 struct Dialog {
     /// Whether subagents are still working in the background. Claude goes on when they are done.
@@ -158,6 +165,14 @@ fn parse_event(event: &Value) -> Option<Event> {
                 .collect();
             Some(Event::Read(texts.join("\n")))
         }
+        // It ends with an error like "aborted_tools", and then goes on with what was added.
+        "result"
+            if event["terminal_reason"]
+                .as_str()
+                .is_some_and(|reason| reason.starts_with("aborted")) =>
+        {
+            Some(Event::Interrupted)
+        }
         "result" if event["is_error"] == true => {
             let message = event["result"].as_str().unwrap_or("an unknown error");
             Some(Event::Finished(Err(message.to_owned())))
@@ -186,6 +201,7 @@ mod tests {
                 screen: Vec::new(),
                 control,
                 full_access,
+                running: Vec::new(),
                 provider: Provider::Claude,
                 choice: Choice::default_for(Provider::Claude),
             };

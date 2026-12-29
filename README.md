@@ -32,6 +32,8 @@ first, and turn it off if you only want answers.
 | "Sleep" | Stops listening. Everything except "wake up", "focus", and "unfocus" is ignored |
 | "Mute" / "Unmute" | Ignores everything you say until you unmute. An answer in progress goes on |
 | "Stop" | Stops answering and talking right away |
+| "OK, go" | Sends what you said, if "Auto send" is off. Say it at the end or after a pause |
+| "Cancel" | Discards what you said but have not sent yet, or stops the answer if it was already sent |
 | "Reset" | Forgets the conversation and starts a new one |
 | "Focus" / "Unfocus" | Turns every other app down to 14% of its volume, and back to what it was. Works while asleep too |
 | "Start transcribing" / "Stop transcribing" | Turns transcription of computer audio on or off |
@@ -45,15 +47,26 @@ While asleep or muted the microphone stays open to hear those commands, but noth
 kept. The one exception is what you say while asleep with "Computer audio" and "Listen to me" on: it is added to that transcript, and
 is sent with your next question if "Include what I say" is on.
 
+Your words appear, and commands work, after 0.7 seconds of silence. A question is sent after 1.5 seconds. Turn off "Auto send" at the top to pause for as long as you like: what you say is
+then collected at the bottom of the window until you end with "OK, go". "Cancel", said on its own after a pause, discards it.
+
 If you pause and then go on before the answer starts, both parts become one question. You can also talk over
 an answer to ask something else; it goes quiet once you have talked for about two seconds. Headphones make this, and watching videos, more reliable.
 
 While Claude or Grok is searching or doing something else that takes time, just keep talking to add to your question:
 "only ones under 1000 dollars". It reads that after its current step and carries on without starting over. To ask
-something unrelated instead, say "stop" first. ChatGPT starts over when you do this.
+something unrelated instead, say "stop" first. What you add is marked "Queued" until Claude has read it, and then
+"Read". Click "Send now" next to it to interrupt the current step, so that Claude reads it right away and then goes on. Grok does not tell, so it only says "Sent". ChatGPT starts over when you do this.
 
 When an answer takes a while, the window shows for how long the AI has been working and its latest steps, such as
 "Searching the web for …" or "Reading python.org". Afterwards, click "5 steps in 1:12" below the answer to see them all.
+
+## What the AI starts
+
+Apps and servers that Claude or Grok starts for you with full access stay open after the answer, and are listed under
+"Running" at the bottom of the left panel. The cross closes one normally, if it has a window, and the red power button ends it at once.
+Closing BrunoLLM gives them three seconds to close normally and then ends them. A window that an already open
+browser takes over is not in the list.
 
 ## Focus
 

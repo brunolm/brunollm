@@ -36,6 +36,7 @@ computer audio → computer ─────┘                                  
 | `speech.rs`, `whisper.rs` | Voice detection, and a private local whisper.cpp server |
 | `transcript.rs`, `background.rs` | Dropping sounds that are not words, and recognizing the voice or a video |
 | `command.rs`, `session.rs` | Spoken commands, and awake, asleep, or muted |
+| `draft.rs` | What was said but not sent yet, while auto send is off |
 | `ai.rs`, `ai\`, `cancellation.rs` | Prompts, running each provider's CLI, and stopping it |
 | `control.rs` | The servers that let the AI use the mouse, keyboard, and screenshots |
 | `settings.rs` | Saved settings, providers, models, and effort levels |
@@ -43,6 +44,7 @@ computer audio → computer ─────┘                                  
 | `step.rs` | Turns the tools an AI uses into short progress messages |
 | `sentences.rs`, `voice.rs`, `voices.rs`, `playback.rs`, `sentence_buffer.rs`, `tempo.rs`, `phrases.rs` | Speaking |
 | `app.rs`, `help.rs`, `theme.rs`, `toggle.rs`, `icon_button.rs`, `button_icon.rs`, `copy_button.rs`, `space_between.rs` | Window |
+| `programs.rs`, `programs_panel.rs` | Apps and servers the AI starts for the user, and their list |
 | `process.rs` | Child processes that end with the app, and file locations |
 
 `scripts\voice_server.py` describes the protocol it shares with `voice.rs`; change both together.
@@ -62,7 +64,8 @@ computer audio → computer ─────┘                                  
 - **`-p` does not limit Claude:** the other arguments in `claude.rs` do. Full access leaves them out, but still
   has to block the input server while control is off. The same goes for Grok, which gets `--always-approve` then.
 - **Adding to a running question:** `Additions` writes to the tool's input while it works. What comes just after the
-  answer is answered next, so `ask` keeps listening. Claude confirms what it has read, and Grok lists what is waiting.
+  answer is answered next, so `ask` keeps listening. Claude confirms what it has read, and can be
+  interrupted to read it at once ("Send now"), which ends the turn with an error that is not one. Grok lists what is waiting.
   With its input open, Claude also reports a result before its background subagents are done, so `claude.rs` waits for
   them.
 - **Control never includes `input_resume`:** the user stops the AI by touching the mouse,
@@ -86,7 +89,9 @@ computer audio → computer ─────┘                                  
 - **Grok ignores `--tools ""`:** it then has all its tools. `--deny "*"` is what blocks them. Run the live
   tests after changing the arguments of any provider.
 - **Programs may start others:** `claude`, `codex`, and `grok` can be launchers. Start them through `Helper`,
-  which ends everything they started.
+  which ends everything they started. That includes apps and servers the user asked for, so `FULL_ACCESS` tells the
+  AI to run this executable with `--start`, which asks the app to start them (`programs.rs`). The app lists them,
+  and they end with it.
 - **Whisper's word hint:** `EXPECTED_WORDS` is only for the user's speech. Larger models turn noise into the
   words in it, so test a new model on noise.
 - **Pinned versions:** `get-voice.ps1` pins `transformers` because newer versions break the voice.
