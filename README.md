@@ -34,7 +34,7 @@ first, and turn it off if you only want answers.
 | "Mute" / "Unmute" | Ignores everything you say until you unmute. An answer in progress goes on |
 | "Stop" | Stops answering and talking right away |
 | "Reset" | Forgets the conversation and starts a new one |
-| "Focus" / "Unfocus" | Turns every other app down to 20% of its volume, and back to what it was. Works while asleep too |
+| "Focus" / "Unfocus" | Turns every other app down to 14% of its volume, and back to what it was. Works while asleep too |
 | "Start transcribing" / "Stop transcribing" | Turns transcription of computer audio on or off |
 | "Start watching" / "Stop watching" | Turns seeing your screens on or off |
 | "Reset transcribing" | Clears the transcript of computer audio, and keeps the conversation |

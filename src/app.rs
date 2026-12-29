@@ -297,7 +297,7 @@ fn header(ui: &mut Ui, state: &mut State, focus: &Focus, speaking: bool) -> Opti
                     (ButtonIcon::Focus.atom(), button_text("Focus")),
                     focused,
                 ))
-                .on_hover_text("Turn every other app down to 20% of its volume until you unfocus");
+                .on_hover_text("Turn every other app down to 14% of its volume until you unfocus");
             if focus_button.clicked() {
                 focus.set(!focused);
             }

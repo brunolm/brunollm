@@ -14,7 +14,7 @@ use wasapi::initialize_mta;
 use crate::app_volumes::{self, AppVolume, Level};
 
 /// How much of their volume other apps keep.
-const KEPT: f32 = 0.2;
+const KEPT: f32 = 0.14;
 
 /// Turns every other app down while on, and back to how it was afterwards.
 #[derive(Default)]
@@ -281,7 +281,7 @@ mod tests {
         let mut apps = vec![level("a1", "a", 1.0), level("b1", "b", 0.5)];
         let changes = ledger.lower(&apps);
         change(&mut apps, &changes);
-        assert_eq!([apps[0].volume, apps[1].volume], [0.2, 0.1]);
+        assert_eq!([apps[0].volume, apps[1].volume], [KEPT, 0.5 * KEPT]);
         assert!(ledger.lower(&apps).is_empty());
 
         apps.push(level("c1", "c", 0.8));
@@ -305,14 +305,14 @@ mod tests {
     fn remembers_apps_that_were_closed_while_turned_down() {
         let mut ledger = Ledger::new(None);
         ledger.lower(&[level("a1", "a", 1.0)]);
-        let reopened = [level("a2", "a", 0.2)];
+        let reopened = [level("a2", "a", KEPT)];
         assert!(ledger.lower(&reopened).is_empty());
         assert!(ledger.restore(&[]).is_empty());
         assert_eq!(ledger.restore(&reopened), [(0, 1.0)]);
 
         ledger.lower(&[level("a3", "a", 1.0)]);
         assert!(ledger.restore(&[]).is_empty());
-        assert_eq!(ledger.restore(&[level("a4", "a", 0.2)]), [(0, 1.0)]);
+        assert_eq!(ledger.restore(&[level("a4", "a", KEPT)]), [(0, 1.0)]);
         assert!(ledger.entries.is_empty());
     }
 
@@ -332,7 +332,7 @@ mod tests {
     fn amplifies_without_distorting() {
         let mut quiet = [0.1, -0.1];
         amplify(&mut quiet);
-        assert_eq!(quiet, [0.5, -0.5]);
+        assert_eq!(quiet, [0.1 * (1.0 / KEPT), -0.1 * (1.0 / KEPT)]);
         let mut loud = [0.5, -0.25];
         amplify(&mut loud);
         assert_eq!(loud, [1.0, -0.5]);
