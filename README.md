@@ -4,8 +4,7 @@ A personal voice assistant for Windows. Say "wake up" and just talk: Claude, Cha
 and on screen until you say "sleep". It can also see your screens and follow a video you are watching, so that
 you can ask about them, and use your computer when you allow it.
 
-<img width="1920" height="1080" alt="20261227-140326-050-BrunoLLM" src="https://github.com/user-attachments/assets/2b3291f0-cd2c-4e0e-a390-9327db72cc5e" />
-
+<img width="1920" height="1080" alt="brunollm-readme-awake" src="https://github.com/user-attachments/assets/eb09ac64-f92e-4a26-86be-1172ccd02077" />
 
 ## Setup
 
